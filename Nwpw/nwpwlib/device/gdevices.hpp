@@ -446,6 +446,18 @@ public:
                   host_b, npack1_max, beta, host_c, ne);
    }
 
+
+   /**************************************
+    *                                    *
+    *             CN2t_zgemm             *
+    *                                    *
+    **************************************/
+   void CN2t_zgemm(int ne, int nprj, int npack, int npack1_max, double *alpha,
+                   double *host_a, double *host_b, double *beta, double *host_c) {
+      ZGEMM_PWDFT((char *)"C", (char *)"T", ne, nprj, npack, alpha, host_a, npack1_max,
+                  host_b, npack1_max, beta, host_c, ne);
+   }
+
    /**************************************
     *                                    *
     *           CN2_stride_zgemm         *

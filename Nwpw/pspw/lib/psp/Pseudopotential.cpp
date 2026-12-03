@@ -12,6 +12,83 @@
  * corrections, and other properties used in electronic structure calculations.
  */
 
+ 
+
+
+/*
+
+Note that NWChem has two projector-ordering conventions, one per path, each internally consistent:
+
+  band  (integrate_kbpp_band_stress_nonlocal_new):
+    p: (x,y,z)   d: (z², xy, yz, zx, x²-y²)   f: (x³, y³, z(x²-y²), xyz, x(z²), y(z²), z³)
+    -> .cpp, .cpp2 must BOTH use this order.
+
+  pspw  (integrate_stress_new):
+    p: (y,z,x)   d: (xy, yz, z², zx, x²-y²)   f: (y³, xyz, y(z²), z³, x(z²), z(x²-y²), x³)
+    -> .vpp, .vpp2 must BOTH use this order.
+
+PWDFT uses ONE convention everywhere: the pspw order above, for all four files
+and all of p, d, f:
+
+    p: (y,z,x)   d: (xy, yz, z², zx, x²-y²)   f: (y³, xyz, y(z²), z³, x(z²), z(x²-y²), x³)
+
+This order is encoded by m_prj in Psp1d_Hamann and must be matched by ALL FOUR
+writers, for ALL of p, d, f:
+    vpp_generate_spline        (.vpp)
+    vpp2_generate_stress_spline(.vpp2)
+    cpp_generate_nonlocal_spline   (.cpp)
+    cpp2_generate_stress_spline    (.cpp2)
+Changing the order requires changing all four (and m_prj) together, then
+regenerating all four files.
+
+WHY IT MATTERS: the pair (vnl, dvnl) is contracted slot-for-slot in the stress
+routines, so a permutation in one file but not its pair pairs the wrong l and
+breaks Bus:
+
+  gamma (pspw path):   sw1[l]    = <psi|vnl_l>            (from .vpp)
+                       sw3[u,s]  = <psi| d_s vnl . G_u>   (from .vpp2)
+                       Bus[u,s]  = Re( sw1*[l] * sw3[u,s] )
+
+  band  (cpp2 path):   zsw1[l]   = <psi|vnl_l>            (from .cpp)
+                       zsw3[u,s] = <psi| d_s vnl . G_u>   (from .cpp2)
+                       Bus[u,s]  = Re( zsw1*[l] * zsw3[u,s] )
+
+Such a bug is invisible at gamma (centrosymmetric G-shell cancels per-m
+permutations in the k-sum) and invisible in the Hamiltonian (Gijl is m-blind,
+so vnl alone still gives correct energies). ONLY band / non-cubic stress
+exposes it.
+*** Validate stress fixes on a NON-CUBIC cell; the cubic test cannot catch this. ***
+
+Reference block orders (pspw), for all four writers:
+
+p - channel:
+  T=uy, dTdu=(0,1,0)
+  T=uz, dTdu=(0,0,1)
+  T=ux, dTdu=(1,0,0)
+
+d - channel:
+  T=ux*uy,              dTdu=(uy,ux,0)
+  T=uy*uz,              dTdu=(0,uz,uy)
+  T=(3uz²-1)/(2√3),     dTdu=(0,0,6uz/(2√3))
+  T=uz*ux,              dTdu=(uz,0,ux)
+  T=(ux²-uy²)/2,        dTdu=(ux,-uy,0)
+
+f - channel:
+  T=uy*(3(1-uz²)-4uy²)/√24,   dTdu=(0,(3(1-uz²)-12uy²)/√24,-6uy*uz/√24)
+  T=ux*uy*uz,                 dTdu=(uy*uz,ux*uz,ux*uy)
+  T=uy*(5uz²-1)/√40,          dTdu=(0,(5uz²-1)/√40,10uy*uz/√40)
+  T=uz*(5uz²-3)/√60,          dTdu=(0,0,(15uz²-3)/√60)
+  T=ux*(5uz²-1)/√40,          dTdu=((5uz²-1)/√40,0,10ux*uz/√40)
+  T=uz*(ux²-uy²)/2,           dTdu=(ux*uz,-uy*uz,(ux²-uy²)/2)
+  T=ux*(4ux²-3(1-uz²))/√24,   dTdu=((12ux²-3(1-uz²))/√24,0,6ux*uz/√24)
+
+s - channel (all routines):
+  T=1, dTdu=(0,0,0); radial DD read from dvnlD (slot 0*lmaxnray)
+
+*/
+
+
+
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -2190,7 +2267,6 @@ Pseudopotential::Pseudopotential(Ion *myionin, Pneb *mypnebin,
 
          if (vpp_formatter_check(mypneb, fname2, psp_version)) 
          {
-   //std::cout << " into vpp2_generate" << std::endl;
             strcpy(pspname, myion->atom(ia));
             strcat(pspname, ".psp");
             control.add_permanent_dir(pspname);
@@ -4082,10 +4158,6 @@ void Pseudopotential::v_nonlocal_euv(const double *psi, double *stress, double *
          }
          mypneb->cc_pack_inprjdot(1, nn, nprj[ia], const_cast<double*>(psi), prjtmp, sw1);
 
-         std::cout << "ii=" << ii << " ia=" << ia << " sw1: ";
-         for (auto q=0; q<(nn*nprj[ia]); ++q)
-             std::cout << sw1[q] << " ";
-         std::cout << std::endl << std::endl;
 
          // sw2 = Gijl*sw1 
          Multiply_Gijl_sw1(nn, nprj[ia], nmax[ia], lmax[ia], n_projector[ia],
@@ -4099,19 +4171,24 @@ void Pseudopotential::v_nonlocal_euv(const double *psi, double *stress, double *
             bool sd_function = !(l_projector[ia][l] & 1);
 
             for (size_t s=0; s<3; ++s)
-            for (size_t u=0; u<3; ++u)
             {
                auto dvnlprj = dvnl[ia] + s*npack1 + l*3*npack1;
-               auto prj = prjtmp + (l*npack2) + u*nprj[ia]*npack2 + s*3*nprj[ia]*npack2;
 
-               mypneb->ttt_pack_Mul(1, dvnlprj, g_segments[u], tmp2);
 
-               if (sd_function)
-                  mypneb->tcc_pack_Mul(1, tmp2, exi, prj);
-               else
-                  mypneb->tcc_pack_iMul(1, tmp2, exi, prj);
+               for (size_t u=0; u<3; ++u)
+               {
+                  auto prj = prjtmp + (l*npack2) + u*nprj[ia]*npack2 + s*3*nprj[ia]*npack2;
+             
+                  mypneb->ttt_pack_Mul(1, dvnlprj, g_segments[u], tmp2);
+             
+                  if (sd_function)
+                     mypneb->tcc_pack_Mul(1, tmp2, exi, prj);
+                  else
+                     mypneb->tcc_pack_iMul(1, tmp2, exi, prj);
 
-               mypneb->cc_pack_ndot(1,nn,const_cast<double*>(psi),prj, sw3+u*nn+s*3*nn);
+             
+                  mypneb->cc_pack_ndot(1,nn,const_cast<double*>(psi),prj, sw3+u*nn+s*3*nn);
+               }
             }
 
 
@@ -4124,6 +4201,7 @@ void Pseudopotential::v_nonlocal_euv(const double *psi, double *stress, double *
                for (size_t s=0; s<3; ++s)
                {
                   Bus[s+3*u] -= weight * sw3[i + u*nn + s*3*nn];
+
                }
             }
 

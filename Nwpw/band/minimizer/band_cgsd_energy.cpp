@@ -151,7 +151,6 @@ double band_cgsd_energy(Control2 &control, Solid &mysolid, bool doprint, std::os
    /* generate phase factors and local psp and semicore density */
    mysolid.phafacs_vl_potential_semicore();
  
-   // std::cout << "band_cgsd_energy: minimizer = " << minimizer << std::endl;
    deltae     = -1.0e-03;
    deltasmear = 1.0e-03;
    int bfgscount = 0;
@@ -266,8 +265,6 @@ double band_cgsd_energy(Control2 &control, Solid &mysolid, bool doprint, std::os
       }
       double sum0  = mygrid->c3db::parall->SumAll(1, sumxx) * dv;
 
-      //std::cout << "total energy0=" << total_energy0 << std::endl;
-      //std::cout << "total sum0=" << sum0 << std::endl;
 
       // Setup SCF loop
       //deltae = -1.0e-03;
@@ -564,8 +561,6 @@ double band_cgsd_energy(Control2 &control, Solid &mysolid, bool doprint, std::os
       }
       double sum0  = mygrid->c3db::parall->SumAll(1, sumxx) * dv;
       
-      //std::cout << "total energy0=" << total_energy0 << std::endl;
-      //std::cout << "total sum0=" << sum0 << std::endl;
 
       // Setup SCF loop
       int ks_it_in  = control.ks_maxit_orb();
@@ -639,8 +634,6 @@ double band_cgsd_energy(Control2 &control, Solid &mysolid, bool doprint, std::os
          // if (mysolid.fractional) update_occupations(...);
 
 
-         //std::cout << "total_energy=" << total_energy << " " << total_energy2 
-         //          << " " << total_energy2 - total_energy << std::endl;
 
          //define fractional occupation here
          scfmix.mix(vout,vnew,deltae,&scf_error);
@@ -841,7 +834,6 @@ void band_cgsd_energy_stress(Solid &mysolid, double *stress, bool doprint, std::
 
    //**** Local pseudo energy component : dE_local/dhuv ****
    std::memset(tstress,0.0,9*sizeof(double));
-   std::cout << "INTO dng_1local_stress!!!!" << std::endl;
    mysolid.dng_1local_stress(tstress);
    if (oprint) print_stress_array(" local psp stress (au)  ", tstress);
    accumulate(tstress);

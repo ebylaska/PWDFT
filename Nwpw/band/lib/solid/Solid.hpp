@@ -1377,7 +1377,6 @@ public:
     */
    void dng_1local_stress(double *tstress)
    {
-      std::cout << "IN DNG_1local_stess!!!!!!" << std::endl;
       auto mycoul = myelectron->get_mycoulomb();
       double *vc = mycoul->get_vc();
       mypsp->v_local_euv(dng1,vc,tstress);
@@ -1435,7 +1434,7 @@ public:
     */
    void psi_1nonlocal_stress(double *tstress)
    {
-      mypsp->v_nonlocal_euv(psi1,tstress,occ1);
+      mypsp->v_nonlocal_euv_2(psi1,tstress,occ1);
 
       constexpr double pi = units::PI;
       const double scal = 1.0/(2.0*pi);

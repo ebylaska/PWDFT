@@ -2,6 +2,79 @@
    Author - Eric Bylaska
 */
 
+
+/*
+Note that NWChem has two projector-ordering conventions, one per path, each internally consistent:
+
+  band  (integrate_kbpp_band_stress_nonlocal_new):
+    p: (x,y,z)   d: (z², xy, yz, zx, x²-y²)   f: (x³, y³, z(x²-y²), xyz, x(z²), y(z²), z³)
+    -> .cpp, .cpp2 must BOTH use this order.
+
+  pspw  (integrate_stress_new):
+    p: (y,z,x)   d: (xy, yz, z², zx, x²-y²)   f: (y³, xyz, y(z²), z³, x(z²), z(x²-y²), x³)
+    -> .vpp, .vpp2 must BOTH use this order.
+
+PWDFT uses ONE convention everywhere: the pspw order above, for all four files
+and all of p, d, f:
+
+    p: (y,z,x)   d: (xy, yz, z², zx, x²-y²)   f: (y³, xyz, y(z²), z³, x(z²), z(x²-y²), x³)
+
+This order is encoded by m_prj in Psp1d_Hamann and must be matched by ALL FOUR
+writers, for ALL of p, d, f:
+    vpp_generate_spline        (.vpp)
+    vpp2_generate_stress_spline(.vpp2)
+    cpp_generate_nonlocal_spline   (.cpp)
+    cpp2_generate_stress_spline    (.cpp2)
+Changing the order requires changing all four (and m_prj) together, then
+regenerating all four files.
+
+WHY IT MATTERS: the pair (vnl, dvnl) is contracted slot-for-slot in the stress
+routines, so a permutation in one file but not its pair pairs the wrong l and
+breaks Bus:
+
+  gamma (pspw path):   sw1[l]    = <psi|vnl_l>            (from .vpp)
+                       sw3[u,s]  = <psi| d_s vnl . G_u>   (from .vpp2)
+                       Bus[u,s]  = Re( sw1*[l] * sw3[u,s] )
+
+  band  (cpp2 path):   zsw1[l]   = <psi|vnl_l>            (from .cpp)
+                       zsw3[u,s] = <psi| d_s vnl . G_u>   (from .cpp2)
+                       Bus[u,s]  = Re( zsw1*[l] * zsw3[u,s] )
+
+Such a bug is invisible at gamma (centrosymmetric G-shell cancels per-m
+permutations in the k-sum) and invisible in the Hamiltonian (Gijl is m-blind,
+so vnl alone still gives correct energies). ONLY band / non-cubic stress
+exposes it.
+*** Validate stress fixes on a NON-CUBIC cell; the cubic test cannot catch this. ***
+
+Reference block orders (pspw), for all four writers:
+
+p - channel:
+  T=uy, dTdu=(0,1,0)
+  T=uz, dTdu=(0,0,1)
+  T=ux, dTdu=(1,0,0)
+
+d - channel:
+  T=ux*uy,              dTdu=(uy,ux,0)
+  T=uy*uz,              dTdu=(0,uz,uy)
+  T=(3uz²-1)/(2√3),     dTdu=(0,0,6uz/(2√3))
+  T=uz*ux,              dTdu=(uz,0,ux)
+  T=(ux²-uy²)/2,        dTdu=(ux,-uy,0)
+
+f - channel:
+  T=uy*(3(1-uz²)-4uy²)/√24,   dTdu=(0,(3(1-uz²)-12uy²)/√24,-6uy*uz/√24)
+  T=ux*uy*uz,                 dTdu=(uy*uz,ux*uz,ux*uy)
+  T=uy*(5uz²-1)/√40,          dTdu=(0,(5uz²-1)/√40,10uy*uz/√40)
+  T=uz*(5uz²-3)/√60,          dTdu=(0,0,(15uz²-3)/√60)
+  T=ux*(5uz²-1)/√40,          dTdu=((5uz²-1)/√40,0,10ux*uz/√40)
+  T=uz*(ux²-uy²)/2,           dTdu=(ux*uz,-uy*uz,(ux²-uy²)/2)
+  T=ux*(4ux²-3(1-uz²))/√24,   dTdu=((12ux²-3(1-uz²))/√24,0,6ux*uz/√24)
+
+s - channel (all routines):
+  T=1, dTdu=(0,0,0); radial DD read from dvnlD (slot 0*lmaxnray)
+
+*/
+
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1752,56 +1825,56 @@ void Psp1d_Hamann::vpp2_generate_stress_spline(PGrid *mygrid, int nray, double *
               const double D  = util_splint(G_ray, &(dvnlD [ch*nray]), &(dvnlD_splineray [ch*nray]), nray, nx, q);
               const double DD = util_splint(G_ray, &(dvnlDD[ch*nray]), &(dvnlDD_splineray[ch*nray]), nray, nx, q);
              
-              /* Copying exactly the Fortran T and dT/du blocks */
-              {
-                double T = uy*(3.0*(1.0-uz*uz) - 4.0*uy*uy)/std::sqrt(24.0);
-                double dTdux = 0.0;
-                double dTduy = (3.0*(1.0-uz*uz) - 12.0*uy*uy)/std::sqrt(24.0);
-                double dTduz = -6.0*uy*uz/std::sqrt(24.0);
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
-              {
-                double T = ux*uy*uz;
-                double dTdux = uy*uz;
-                double dTduy = ux*uz;
-                double dTduz = ux*uy;
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
-              {
-                double T = uy*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                double dTdux = 0.0;
-                double dTduy = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                double dTduz = 10.0*uy*uz/std::sqrt(40.0);
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
-              {
-                double T = uz*(5.0*uz*uz - 3.0)/std::sqrt(60.0);
-                double dTdux = 0.0;
-                double dTduy = 0.0;
-                double dTduz = (15.0*uz*uz - 3.0)/std::sqrt(60.0);
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
-              {
-                double T = ux*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                double dTdux = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                double dTduy = 0.0;
-                double dTduz = 10.0*ux*uz/std::sqrt(40.0);
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
-              {
-                double T = uz*(ux*ux - uy*uy)/2.0;
-                double dTdux = ux*uz;
-                double dTduy = -uy*uz;
-                double dTduz = (ux*ux - uy*uy)/2.0;
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
-              {
-                double T = ux*(4.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
-                double dTdux = (12.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
-                double dTduy = 0.0;
-                double dTduz = 6.0*ux*uz/std::sqrt(24.0);
-                emit(D, DD, T, dTdux, dTduy, dTduz);
-              }
+               /* Copying exactly the Fortran T and dT/du blocks */
+               {
+                  double T = uy*(3.0*(1.0-uz*uz) - 4.0*uy*uy)/std::sqrt(24.0);
+                  double dTdux = 0.0;
+                  double dTduy = (3.0*(1.0-uz*uz) - 12.0*uy*uy)/std::sqrt(24.0);
+                  double dTduz = -6.0*uy*uz/std::sqrt(24.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
+               {
+                  double T = ux*uy*uz;
+                  double dTdux = uy*uz;
+                  double dTduy = ux*uz;
+                  double dTduz = ux*uy;
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
+               {
+                  double T = uy*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTdux = 0.0;
+                  double dTduy = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTduz = 10.0*uy*uz/std::sqrt(40.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
+               {
+                  double T = uz*(5.0*uz*uz - 3.0)/std::sqrt(60.0);
+                  double dTdux = 0.0;
+                  double dTduy = 0.0;
+                  double dTduz = (15.0*uz*uz - 3.0)/std::sqrt(60.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
+               {
+                  double T = ux*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTdux = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTduy = 0.0;
+                  double dTduz = 10.0*ux*uz/std::sqrt(40.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
+               {
+                  double T = uz*(ux*ux - uy*uy)/2.0;
+                  double dTdux = ux*uz;
+                  double dTduy = -uy*uz;
+                  double dTduz = (ux*ux - uy*uy)/2.0;
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
+               {
+                  double T = ux*(4.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
+                  double dTdux = (12.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
+                  double dTduy = 0.0;
+                  double dTduz = 6.0*ux*uz/std::sqrt(24.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
+               }
            }
        
         /* d projectors (l=2): 5 components */
@@ -1820,26 +1893,26 @@ void Psp1d_Hamann::vpp2_generate_stress_spline(PGrid *mygrid, int nray, double *
               //                              &(dvnl_splineray[1*lmaxnray + ch*nray]), nray, nx, q);
               const double D  = util_splint(G_ray, &(dvnlD [ch*nray]), &(dvnlD_splineray[ch*nray]), nray, nx, q);
               const double DD = util_splint(G_ray, &(dvnlDD[ch*nray]), &(dvnlDD_splineray[ch*nray]), nray, nx, q);
-             
+
               {
-                double T = ux*uy;
-                emit(D, DD, T, uy, ux, 0.0);
+                 double T = ux*uy;
+                 emit(D, DD, T, uy, ux, 0.0);
               }
               {
-                double T = uy*uz;
-                emit(D, DD, T, 0.0, uz, uy);
+                 double T = uy*uz;
+                 emit(D, DD, T, 0.0, uz, uy);
               }
               {
-                double T = (3.0*uz*uz - 1.0)/(2.0*std::sqrt(3.0));
-                emit(D, DD, T, 0.0, 0.0, 6.0*uz/(2.0*std::sqrt(3.0)));
+                 double T = (3.0*uz*uz - 1.0)/(2.0*std::sqrt(3.0));
+                 emit(D, DD, T, 0.0, 0.0, 6.0*uz/(2.0*std::sqrt(3.0)));
               }
               {
-                double T = uz*ux;
-                emit(D, DD, T, uz, 0.0, ux);
+                 double T = uz*ux;
+                 emit(D, DD, T, uz, 0.0, ux);
               }
               {
-                double T = (ux*ux - uy*uy)/2.0;
-                emit(D, DD, T, ux, -uy, 0.0);
+                 double T = (ux*ux - uy*uy)/2.0;
+                 emit(D, DD, T, ux, -uy, 0.0);
               }
            }
        
@@ -1859,18 +1932,19 @@ void Psp1d_Hamann::vpp2_generate_stress_spline(PGrid *mygrid, int nray, double *
               const double D  = util_splint(G_ray, &(dvnlD [ch*nray]), &(dvnlD_splineray[ch*nray]), nray, nx, q);
               const double DD = util_splint(G_ray, &(dvnlDD[ch*nray]), &(dvnlDD_splineray[ch*nray]), nray, nx, q);
              
-              {
-                double T = uy;
-                emit(D, DD, T, 0.0, 1.0, 0.0);
+              { 
+                 double T = uy; 
+                 emit(D, DD, T, 0.0, 1.0, 0.0);
               }
-              {
-                double T = uz;
-                emit(D, DD, T, 0.0, 0.0, 1.0);
+              { 
+                 double T = uz; 
+                 emit(D, DD, T, 0.0, 0.0, 1.0);
               }
-              {
-                double T = ux;
-                emit(D, DD, T, 1.0, 0.0, 0.0);
+              { 
+                 double T = ux; 
+                 emit(D, DD, T, 1.0, 0.0, 0.0);
               }
+
            }
        
         /* s projectors (l=0): 1 component */
@@ -2434,11 +2508,11 @@ void Psp1d_Hamann::cpp_generate_nonlocal_spline(CGrid *mygrid, int nbq, double *
               xx = util_splint(G_ray, &(vnl_ray[indx[n + 1*5]*nray]),
                                       &(vnl_splineray[indx[n + 1*5]*nray]), nray, nx, q);
               --lcount;
-              vnl[k + lcount*npack1_max] = xx*qx;
-              --lcount;
               vnl[k + lcount*npack1_max] = xx*qy;
               --lcount;
               vnl[k + lcount*npack1_max] = xx*qz;
+              --lcount;
+              vnl[k + lcount*npack1_max] = xx*qx;
            }
         
          /* s projectors */
@@ -2573,137 +2647,148 @@ void Psp1d_Hamann::cpp2_generate_stress_ray(Parallel *myparall,
 
 
    /* parallel loop over ray points, skipping k=0 (G=0 handled later) */
-   for (int k1 = 1 + myparall->taskid(); k1 < nray; k1 += myparall->np()) {
+   for (int k1 = 1 + myparall->taskid(); k1 < nray; k1 += myparall->np()) 
+   {
+      const double q = G_ray[k1];
+     
+      for (int i = 0; i < nrho; ++i) 
+      {
+         cs[i] = std::cos(q * rho[i]);
+         sn[i] = std::sin(q * rho[i]);
+      }
+     
+      /* f projectors (l=3) */
+      if ((locp != 3) && (lmax > 2)) 
+      {
+         for (int n = 0; n < n_expansion[3]; ++n) 
+         {
+            f[0] = 0.0;
+            for (int i = 1; i < nrho; ++i) 
+            {
+               const double xx = q * rho[i];
+               double a = sn[i] / xx;
+               a = 15.0 * (a - cs[i]) / (xx * xx) - 6.0 * a + cs[i];
+               f[i] = a * wp[i + indx[n + 3*5] * nrho] * vp[i + 3*nrho];
+            }
+            dvnl_ray[0*lmaxnray + k1 + indx[n + 3*5]*nray] = P3 * util_simpson(nrho, f, drho) / q;
+           
+            f[0] = 0.0;
+            for (int i = 1; i < nrho; ++i) 
+            {
+               const double xx = q * rho[i];
+               double a =
+                   -60.0 * sn[i] / (xx*xx*xx * q*q)
+                   +60.0  * cs[i] / (xx*xx     * q*q)
+                   +27.0  * sn[i] / (xx        * q*q)
+                   -7.0   * cs[i] / (q*q)
+                   -rho[i]* sn[i] / q;
+               f[i] = a * wp[i + indx[n + 3*5]*nrho] * vp[i + 3*nrho];
+            }
+            dvnl_ray[1*lmaxnray + k1 + indx[n + 3*5]*nray] = P3 * util_simpson(nrho, f, drho);
+         }
+      }
+     
+     
+      /* d projectors (l=2) */
+      if ((locp != 2) && (lmax > 1)) 
+      {
+         for (int n = 0; n < n_expansion[2]; ++n) 
+         {
+            f[0] = 0.0;
+            for (int i = 1; i < nrho; ++i) 
+            {
+               const double xx = q * rho[i];
+               const double a = 3.0 * (sn[i]/xx - cs[i]) / xx - sn[i];
+               f[i] = a * wp[i + indx[n + 2*5]*nrho] * vp[i + 2*nrho];
+            }
+            dvnl_ray[0*lmaxnray + k1 + indx[n + 2*5]*nray] = P2 * util_simpson(nrho, f, drho) / q;
+           
+            f[0] = 0.0;
+            for (int i = 1; i < nrho; ++i) 
+            {
+               const double xx = q * rho[i];
+               const double a =
+                   -9.0 * sn[i] / (xx*xx * q*q)
+                   +9.0 * cs[i] / (xx    * q*q)
+                   +4.0 * sn[i] / (q*q)
+                   -rho[i]*cs[i] / q;
+               f[i] = a * wp[i + indx[n + 2*5]*nrho] * vp[i + 2*nrho];
+            }
+            dvnl_ray[1*lmaxnray + k1 + indx[n + 2*5]*nray] = P2 * util_simpson(nrho, f, drho);
+         }
+      }
+     
+      /* p projectors (l=1) */
+      if ((locp != 1) && (lmax > 0)) 
+      {
+         for (int n = 0; n < n_expansion[1]; ++n) 
+         {
+            f[0] = 0.0;
+            for (int i = 1; i < nrho; ++i) 
+            {
+               const double xx = q * rho[i];
+               const double a = (sn[i]/xx - cs[i]);
+               f[i] = a * wp[i + indx[n + 1*5]*nrho] * vp[i + 1*nrho];
+            }
+            dvnl_ray[0*lmaxnray + k1 + indx[n + 1*5]*nray] = P1 * util_simpson(nrho, f, drho) / q;
+           
+            f[0] = 0.0;
+            for (int i = 1; i < nrho; ++i) 
+            {
+               const double xx = q * rho[i];
+               const double a =
+                   -2.0 * sn[i] / (xx * q*q)
+                   +2.0 * cs[i] / (q*q)
+                   +rho[i]*sn[i] / q;
+               f[i] = a * wp[i + indx[n + 1*5]*nrho] * vp[i + 1*nrho];
+            }
+            dvnl_ray[1*lmaxnray + k1 + indx[n + 1*5]*nray] = P1 * util_simpson(nrho, f, drho);
+         }
+      }
 
-     const double q = G_ray[k1];
 
-     for (int i = 0; i < nrho; ++i) {
-       cs[i] = std::cos(q * rho[i]);
-       sn[i] = std::sin(q * rho[i]);
-     }
 
-     /* f projectors (l=3) */
-     if ((locp != 3) && (lmax > 2)) {
-       for (int n = 0; n < n_expansion[3]; ++n) {
+      /* s projectors (l=0) */
+      if (locp != 0) 
+      {
+         for (int n = 0; n < n_expansion[0]; ++n) 
+         {
+            for (int i = 0; i < nrho; ++i) 
+            {
+               const double a = -sn[i]/(q*q) + rho[i]*cs[i]/q;
+               f[i] = a * wp[i + indx[n + 0*5]*nrho] * vp[i + 0*nrho];
+            }
+            //dvnl_ray[0*lmaxnray + k1 + indx[n + 0*5]*nray] = P0 * util_simpson(nrho, f, drho) / q;
+            dvnl_ray[0*lmaxnray + k1 + indx[n + 0*5]*nray] = P0 * util_simpson(nrho, f, drho);
+           
+            /* B-term for l=0 is typically zero/unused; keep if your formulation requires it.
+               Here we leave dvnl_ray[1*...] as already zeroed. */
+         }
+      }
 
+      /* local stress kernel */
+      f[0] = 0.0;
+      for (int i = 1; i < nrho; ++i)
+      {
+         f[i] = rho[i] * vp[i + locp*nrho] * (rho[i]*cs[i] - sn[i]/q);
+      }
+      dvl_ray[k1] = util_simpson(nrho, f, drho) * forpi / q + zv * forpi / (q*q) * (2.0*cs[nrho-1]/q + rho[nrho-1]*sn[nrho-1]);
+
+      /* semicore stress kernel (isotropic) */
+      // semicore_small_cell mirrors control_psp_semicore_small() in legacy NWPW
+      if (semicore) 
+      {
          f[0] = 0.0;
-         for (int i = 1; i < nrho; ++i) {
-           const double xx = q * rho[i];
-           double a = sn[i] / xx;
-           a = 15.0 * (a - cs[i]) / (xx * xx) - 6.0 * a + cs[i];
-           f[i] = a * wp[i + indx[n + 3*5] * nrho] * vp[i + 3*nrho];
-         }
-         dvnl_ray[0*lmaxnray + k1 + indx[n + 3*5]*nray] = P3 * util_simpson(nrho, f, drho) / q;
-
-         f[0] = 0.0;
-         for (int i = 1; i < nrho; ++i) {
-           const double xx = q * rho[i];
-           double a =
-               -60.0 * sn[i] / (xx*xx*xx * q*q)
-               +60.0  * cs[i] / (xx*xx     * q*q)
-               +27.0  * sn[i] / (xx        * q*q)
-               -7.0   * cs[i] / (q*q)
-               -rho[i]* sn[i] / q;
-           f[i] = a * wp[i + indx[n + 3*5]*nrho] * vp[i + 3*nrho];
-         }
-         dvnl_ray[1*lmaxnray + k1 + indx[n + 3*5]*nray] = P3 * util_simpson(nrho, f, drho);
-       }
-     }
-
-
-     /* d projectors (l=2) */
-     if ((locp != 2) && (lmax > 1)) {
-       for (int n = 0; n < n_expansion[2]; ++n) {
-
-         f[0] = 0.0;
-         for (int i = 1; i < nrho; ++i) {
-           const double xx = q * rho[i];
-           const double a =
-               3.0 * (sn[i]/xx - cs[i]) / xx - sn[i];
-           f[i] = a * wp[i + indx[n + 2*5]*nrho] * vp[i + 2*nrho];
-         }
-         dvnl_ray[0*lmaxnray + k1 + indx[n + 2*5]*nray] = P2 * util_simpson(nrho, f, drho) / q;
-
-         f[0] = 0.0;
-         for (int i = 1; i < nrho; ++i) {
-           const double xx = q * rho[i];
-           const double a =
-               -9.0 * sn[i] / (xx*xx * q*q)
-               +9.0 * cs[i] / (xx    * q*q)
-               +4.0 * sn[i] / (q*q)
-               -rho[i]*cs[i] / q;
-           f[i] = a * wp[i + indx[n + 2*5]*nrho] * vp[i + 2*nrho];
-         }
-         dvnl_ray[1*lmaxnray + k1 + indx[n + 2*5]*nray] = P2 * util_simpson(nrho, f, drho);
-       }
-     }
-
-     /* p projectors (l=1) */
-     if ((locp != 1) && (lmax > 0)) {
-       for (int n = 0; n < n_expansion[1]; ++n) {
-
-         f[0] = 0.0;
-         for (int i = 1; i < nrho; ++i) {
-           const double xx = q * rho[i];
-           const double a = (sn[i]/xx - cs[i]);
-           f[i] = a * wp[i + indx[n + 1*5]*nrho] * vp[i + 1*nrho];
-         }
-         dvnl_ray[0*lmaxnray + k1 + indx[n + 1*5]*nray] = P1 * util_simpson(nrho, f, drho) / q;
-
-         f[0] = 0.0;
-         for (int i = 1; i < nrho; ++i) {
-           const double xx = q * rho[i];
-           const double a =
-               -2.0 * sn[i] / (xx * q*q)
-               +2.0 * cs[i] / (q*q)
-               +rho[i]*sn[i] / q;
-           f[i] = a * wp[i + indx[n + 1*5]*nrho] * vp[i + 1*nrho];
-         }
-         dvnl_ray[1*lmaxnray + k1 + indx[n + 1*5]*nray] = P1 * util_simpson(nrho, f, drho);
-       }
-     }
-
-
-
-     /* s projectors (l=0) */
-     if (locp != 0) {
-       for (int n = 0; n < n_expansion[0]; ++n) {
-
-         for (int i = 0; i < nrho; ++i) {
-           const double a = -sn[i]/(q*q) + rho[i]*cs[i]/q;
-           f[i] = a * wp[i + indx[n + 0*5]*nrho] * vp[i + 0*nrho];
-         }
-         //dvnl_ray[0*lmaxnray + k1 + indx[n + 0*5]*nray] = P0 * util_simpson(nrho, f, drho) / q;
-         dvnl_ray[0*lmaxnray + k1 + indx[n + 0*5]*nray] = P0 * util_simpson(nrho, f, drho);
-
-         /* B-term for l=0 is typically zero/unused; keep if your formulation requires it.
-            Here we leave dvnl_ray[1*...] as already zeroed. */
-       }
-     }
-
-     /* local stress kernel */
-     f[0] = 0.0;
-     for (int i = 1; i < nrho; ++i)
-     {
-        f[i] = rho[i] * vp[i + locp*nrho] * (rho[i]*cs[i] - sn[i]/q);
-     }
-     dvl_ray[k1] = util_simpson(nrho, f, drho) * forpi / q + zv * forpi / (q*q) * (2.0*cs[nrho-1]/q + rho[nrho-1]*sn[nrho-1]);
-
-     /* semicore stress kernel (isotropic) */
-     // semicore_small_cell mirrors control_psp_semicore_small() in legacy NWPW
-     if (semicore) 
-     {
-        f[0] = 0.0;
-        for (int i=1; i<nrho; ++i)
-        {
-           const double rsc = rho_sc_r[i + 0*nrho];   // matches Fortran (i,1)
-           const double fac = semicore_small_cell ? rsc : std::sqrt(rsc);
+         for (int i=1; i<nrho; ++i)
+         {
+            const double rsc = rho_sc_r[i + 0*nrho];   // matches Fortran (i,1)
+            const double fac = semicore_small_cell ? rsc : std::sqrt(rsc);
  
-           //f[i] = rho[i] * std::sqrt(rho_sc_r[i]) * (rho[i]*cs[i] - sn[i]/q);
-           //f[i] = rho[i] * std::sqrt(rsc) * (rho[i]*cs[i] - sn[i]/q);
-           f[i] = rho[i] * fac * (rho[i]*cs[i] - sn[i]/q);
-        }
-        rho_sc_k_ray[k1] = util_simpson(nrho, f, drho) * forpi / q;
+            //f[i] = rho[i] * std::sqrt(rho_sc_r[i]) * (rho[i]*cs[i] - sn[i]/q);
+            //f[i] = rho[i] * std::sqrt(rsc) * (rho[i]*cs[i] - sn[i]/q);
+            f[i] = rho[i] * fac * (rho[i]*cs[i] - sn[i]/q);
+         }
+         rho_sc_k_ray[k1] = util_simpson(nrho, f, drho) * forpi / q;
       }
    }
 
@@ -2719,8 +2804,8 @@ void Psp1d_Hamann::cpp2_generate_stress_ray(Parallel *myparall,
    for (int l = 0; l <= lmax; ++l)
      for (int n = 0; n < n_expansion[l]; ++n)
      {
-       dvnl_ray[0*lmaxnray + 0 + indx[n + l*5]*nray] = 0.0;
-       dvnl_ray[1*lmaxnray + 0 + indx[n + l*5]*nray] = 0.0;
+        dvnl_ray[0*lmaxnray + 0 + indx[n + l*5]*nray] = 0.0;
+        dvnl_ray[1*lmaxnray + 0 + indx[n + l*5]*nray] = 0.0;
      }
 
    delete[] f;
@@ -2896,7 +2981,7 @@ void Psp1d_Hamann::cpp2_generate_stress_local_spline(CGrid *mygrid,
  *
  * Output:
  *   - dvnl(G) :
- *       Packed vector-valued nonlocal stress kernels, one 3-vector per
+ *        Packed vector-valued nonlocal stress kernels, one 3-vector per
  *       plane-wave index and projector component.
  *
  *   The output dvnl array is packed as 3 Cartesian components per projector
@@ -2939,12 +3024,14 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
    /* set up indx(n,l) --> to wp (same mapping used by vpp_generate_ray/spline) */
    int indx[5 * 4];
    int nb = lmax + 1;
-   for (auto l = 0; l <= lmax; ++l) {
-     indx[l * 5] = l;
-     for (auto n1 = 1; n1 < n_expansion[l]; ++n1) {
-       indx[n1 + l * 5] = nb;
-       ++nb;
-     }
+   for (auto l = 0; l <= lmax; ++l) 
+   {
+      indx[l * 5] = l;
+      for (auto n1 = 1; n1 < n_expansion[l]; ++n1) 
+      {
+         indx[n1 + l * 5] = nb;
+         ++nb;
+      }
    }
  
    /* allocate spline second-derivative arrays */
@@ -2983,14 +3070,15 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
    const int npack1_max = mygrid->npack1_max();
    const int npack1 = mygrid->npack(1+nbq);
        
-   mygrid->t_pack_nzero(1, 3 * nprj, dvnl);   // 3 components per projector component
+   //mygrid->t_pack_nzero(nbq+1, 3*nprj, dvnl);   // 3 components per projector component
+   mygrid->t_pack_max_nzero(3*nprj, dvnl);   // 3 components per projector component
        
  
    /* ---- nonlocal on pack1 grid (vector kernels) ---- */
    {
-      double *gx = mygrid->Gpackxyz(1, 0);
-      double *gy = mygrid->Gpackxyz(1, 1);
-      double *gz = mygrid->Gpackxyz(1, 2);
+      double *gx = mygrid->Gpackxyz(nbq+1, 0);
+      double *gy = mygrid->Gpackxyz(nbq+1, 1);
+      double *gz = mygrid->Gpackxyz(nbq+1, 2);
      
       for (auto k = 0; k < npack1; ++k) 
       {
@@ -3058,53 +3146,53 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
         
                /* Copying exactly the Fortran T and dT/du blocks */
                {
-                 double T = uy*(3.0*(1.0-uz*uz) - 4.0*uy*uy)/std::sqrt(24.0);
-                 double dTdux = 0.0;
-                 double dTduy = (3.0*(1.0-uz*uz) - 12.0*uy*uy)/std::sqrt(24.0);
-                 double dTduz = -6.0*uy*uz/std::sqrt(24.0);
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = uy*(3.0*(1.0-uz*uz) - 4.0*uy*uy)/std::sqrt(24.0);
+                  double dTdux = 0.0;
+                  double dTduy = (3.0*(1.0-uz*uz) - 12.0*uy*uy)/std::sqrt(24.0);
+                  double dTduz = -6.0*uy*uz/std::sqrt(24.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
                {
-                 double T = ux*uy*uz;
-                 double dTdux = uy*uz;
-                 double dTduy = ux*uz;
-                 double dTduz = ux*uy;
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = ux*uy*uz;
+                  double dTdux = uy*uz;
+                  double dTduy = ux*uz;
+                  double dTduz = ux*uy;
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
                {
-                 double T = uy*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                 double dTdux = 0.0;
-                 double dTduy = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                 double dTduz = 10.0*uy*uz/std::sqrt(40.0);
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = uy*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTdux = 0.0;
+                  double dTduy = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTduz = 10.0*uy*uz/std::sqrt(40.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
                {
-                 double T = uz*(5.0*uz*uz - 3.0)/std::sqrt(60.0);
-                 double dTdux = 0.0;
-                 double dTduy = 0.0;
-                 double dTduz = (15.0*uz*uz - 3.0)/std::sqrt(60.0);
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = uz*(5.0*uz*uz - 3.0)/std::sqrt(60.0);
+                  double dTdux = 0.0;
+                  double dTduy = 0.0;
+                  double dTduz = (15.0*uz*uz - 3.0)/std::sqrt(60.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
                {
-                 double T = ux*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                 double dTdux = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
-                 double dTduy = 0.0;
-                 double dTduz = 10.0*ux*uz/std::sqrt(40.0);
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = ux*(5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTdux = (5.0*uz*uz - 1.0)/std::sqrt(40.0);
+                  double dTduy = 0.0;
+                  double dTduz = 10.0*ux*uz/std::sqrt(40.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
                {
-                 double T = uz*(ux*ux - uy*uy)/2.0;
-                 double dTdux = ux*uz;
-                 double dTduy = -uy*uz;
-                 double dTduz = (ux*ux - uy*uy)/2.0;
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = uz*(ux*ux - uy*uy)/2.0;
+                  double dTdux = ux*uz;
+                  double dTduy = -uy*uz;
+                  double dTduz = (ux*ux - uy*uy)/2.0;
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
                {
-                 double T = ux*(4.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
-                 double dTdux = (12.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
-                 double dTduy = 0.0;
-                 double dTduz = 6.0*ux*uz/std::sqrt(24.0);
-                 emit(D, DD, T, dTdux, dTduy, dTduz);
+                  double T = ux*(4.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
+                  double dTdux = (12.0*ux*ux - 3.0*(1.0-uz*uz))/std::sqrt(24.0);
+                  double dTduy = 0.0;
+                  double dTduz = 6.0*ux*uz/std::sqrt(24.0);
+                  emit(D, DD, T, dTdux, dTduy, dTduz);
                }
             }
         
@@ -3155,7 +3243,7 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
         
                const double D  = util_splint(G_ray, &(dvnlD [ch*nray]), &(dvnlD_splineray[ch*nray]), nray, nx, q);
                const double DD = util_splint(G_ray, &(dvnlDD[ch*nray]), &(dvnlDD_splineray[ch*nray]), nray, nx, q);
-        
+
                {
                  double T = uy;
                  emit(D, DD, T, 0.0, 1.0, 0.0);
@@ -3190,7 +3278,8 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
                /* For s: DD isn’t used in Fortran (pure direction), but keep the same formula:
                   T=1, dT/du = 0 -> dvnl = DD*u */
                const double D  = 0.0;
-               const double DD = util_splint(G_ray, &(dvnlDD[ch*nray]), &(dvnlDD_splineray[ch*nray]), nray, nx, q);
+               //const double DD = util_splint(G_ray, &(dvnlDD[ch*nray]), &(dvnlDD_splineray[ch*nray]), nray, nx, q);
+               const double DD = util_splint(G_ray, &(dvnlD[ch*nray]), &(dvnlD_splineray[ch*nray]), nray, nx, q);
         
                emit(D, DD, 1.0, 0.0, 0.0, 0.0);
             }

@@ -732,16 +732,12 @@ double cElectron_Operators::pxc(double *dn, double *psi)
       pxcsum += mygrid->rr_dot(dn+nfft3d, xcp+nfft3d);
    }
    pxcsum *= dv;
-   std::cout << "FERA pxcsum=" << pxcsum << std::endl;
 
    // meta_GGA energy
    if (myxc->meta_gga_on())
    {
       pxcsum +=  myxc->meta_gga_pxc(ispin, mygrid->neq, psi);
    }
-   std::cout << "FERA2 pxcsum=" << pxcsum << std::endl;
-
-
  
    return pxcsum;
 }

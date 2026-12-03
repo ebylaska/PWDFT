@@ -239,6 +239,7 @@ public:
   void semicore_xc_euv(const double *, double *);
   void v_local_euv(const double *, const double *,  double *);
   void v_nonlocal_euv(const double *psi, double *stress, double *occ = nullptr);
+  void v_nonlocal_euv_2(const double *psi, double *stress, double *occ = nullptr);
  
 
 

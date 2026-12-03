@@ -364,7 +364,6 @@ void v_cwexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,  const double *dn,
    const size_t n2ft3d = mycneb->n2ft3d;
    const double scal1 = 1.0 / ((double)((mycneb->nx) * (mycneb->ny) * (mycneb->nz)));
    const double omega = mycneb->lattice->omega();
-   std::cout << "N2FT3d/NFFT3d  = " << mycneb->n2ft3d << " " << mycneb->nfft3d << std::endl;
 
    // define hm
    double hm[9];

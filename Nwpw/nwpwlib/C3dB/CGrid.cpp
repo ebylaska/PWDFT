@@ -762,11 +762,13 @@ void CGrid::cc_pack_inzdot(const int nb, const int nn, double *a, double *b, dou
 {  
    int one = 1;
    int ng  = (nidb[nb]);
+   int npack1_max = (nidb1_max);
 
    for (int i=0; i<nn; ++i) 
    {
       //std::complex<double> tsum = ZDOTC_PWDFT(ng, a+i*2*ng,one,b,one);
-      std::complex<double> tsum = util_zdotc(ng, a+i*2*ng,one,b,one);
+      //std::complex<double> tsum = util_zdotc(ng, a+i*2*ng,one,b,one);
+      std::complex<double> tsum = util_zdotc(ng, a+i*2*npack1_max,one,b,one);
       sum[2*i]   = tsum.real();
       sum[2*i+1] = tsum.imag();
    }
@@ -816,17 +818,20 @@ void CGrid::cc_pack_nzdot(const int nb, const int nn, double *a, double *b, doub
 {
    const int one = 1;
    const int ng  = nidb[nb];
+   int npack1_max = (nidb1_max);
 
    for (int i = 0; i < nn; ++i)
    {
-      std::complex<double> tsum = util_zdotc(ng, a + i*2*ng, one, b, one);
+      //std::complex<double> tsum = util_zdotc(ng, a + i*2*ng, one, b, one);
+      std::complex<double> tsum = util_zdotc(ng, a + i*2*npack1_max, one, b, one);
       sum[2*i]   = tsum.real();
       sum[2*i+1] = tsum.imag();
    }
 
    // NWChem Cram_cc_nzdot performs the sum-all internally
    if (c3db::parall->np() > 1)
-      c3db::parall->Vector_SumAll(2, 2*nn, sum);
+      c3db::parall->Vector_SumAll(1, 2*nn, sum);
+      //c3db::parall->Vector_SumAll(2, 2*nn, sum);
 }
 
 
@@ -875,8 +880,12 @@ void CGrid::cc_pack_inprjzdot(const int nb, int nn, int nprj, double *a,
    double rone[2] = {1.0,0.0};
    double rzero[2] = {0.0,0.0}; 
    
+   //c3db::mygdevice.CN2t_zgemm(nn, nprj, ng, npack1_max, rone, a, b, rzero, sum);
    c3db::mygdevice.CN2_zgemm(nn, nprj, ng, npack1_max, rone, a, b, rzero, sum);
    //c3db::mygdevice.CN2_stride_zgemm(nn, nprj, npack1, ng, rone, a, b, rzero, sum);
+
+   //for (int l = 0; l < nprj; ++l)
+   //   cc_pack_inzdot(nb, nn, a, b + l*2*nidb1_max, sum + 2*l*nn);
 }  
 
 
@@ -1001,6 +1010,27 @@ double CGrid::rr_pack_idot(const int nb, double *a, double *b)
 
 /********************************
  *                              *
+ *       CGrid:rr_pack_dot      *
+ *                              *
+ ********************************/
+double CGrid::rr_pack_dot(const int nb, double *a, double *b) 
+{
+   int one = 1;
+   int ng = (nidb[nb]);
+   double tsum = 0.0;
+ 
+   tsum = DDOT_PWDFT(ng, a, one, b, one);
+
+   return c3db::parall->SumAll(1,tsum);
+ 
+   return tsum;
+}
+
+/********************************
+ *                              *
+
+/********************************
+ *                              *
  *       CGrid:cc_pack_indot    *
  *                              *
  ********************************/
@@ -1008,9 +1038,12 @@ void CGrid::cc_pack_indot(const int nb, const int nn, double *a, double *b, doub
 {
    int one = 1;
    int ng = 2 * (nidb[nb]);
+   int npack1_max = 2 * nidb1_max;
  
-   for (int i = 0; i < nn; ++i) {
-     sum[i] = DDOT_PWDFT(ng, a+i*ng, one, b, one);
+   for (int i = 0; i < nn; ++i) 
+   {
+      //sum[i] = DDOT_PWDFT(ng, a+i*ng, one, b, one);
+      sum[i] = DDOT_PWDFT(ng, a+i*npack1_max, one, b, one);
    }
 }
 
@@ -1055,6 +1088,7 @@ void CGrid::cc_pack_inprjdot(const int nb, int nn, int nprj, double *a,
                              double *b, double *sum) 
 {
    int ng = 2 * (nidb[nb]);
+   int npack1_max = 2 * nidb1_max;
    int one = 1;
    double rone = 1.0;
    double rzero = 0.0;
@@ -1113,7 +1147,8 @@ void CGrid::n2ccttt_pack_i3ndot(const int nb, const int nn, const int nprj,
 
    int one = 1;
    int ng = (nidb[nb]);
-   int nshift = 2*ng;
+   //int nshift = 2*ng;
+   int nshift = 2*nidb1_max;    // <-- FIX: stride between bands/projectors
    int count3 = 0;
    for (auto l=0; l<nprj; ++l)
    for (auto n=0; n<nn; ++n)
@@ -1145,7 +1180,7 @@ void CGrid::n2ccttt_pack_i3ndot(const int nb, const int nn, const int nprj,
 
 /********************************
  *                              *
- *   CGrid:n2cccttt_pack_i3ndot  *
+ *  CGrid:n2cccttt_pack_i3ndot  *
  *                              *
  ********************************/
 /**
@@ -1184,7 +1219,8 @@ void CGrid::n2cccttt_pack_i3ndot(const int nb,
    double *xtmp1 = c3db::c3db_tmp1;
 
    int ng     = nidb[nb];      // number of complex grid points
-   int nshift = 2*ng;       // stride for one packed complex G-array
+   //int nshift = 2*ng;       // stride for one packed complex G-array
+   int nshift = 2*nidb1_max;    // <-- FIX: stride between bands/projectors
    int one    = 1;
 
    int count3 = 0;

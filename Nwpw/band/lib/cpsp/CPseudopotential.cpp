@@ -12,6 +12,78 @@
  * corrections, and other properties used in electronic structure calculations.
  */
 
+/*
+Note that NWChem has two projector-ordering conventions, one per path, each internally consistent:
+
+  band  (integrate_kbpp_band_stress_nonlocal_new):
+    p: (x,y,z)   d: (z², xy, yz, zx, x²-y²)   f: (x³, y³, z(x²-y²), xyz, x(z²), y(z²), z³)
+    -> .cpp, .cpp2 must BOTH use this order.
+
+  pspw  (integrate_stress_new):
+    p: (y,z,x)   d: (xy, yz, z², zx, x²-y²)   f: (y³, xyz, y(z²), z³, x(z²), z(x²-y²), x³)
+    -> .vpp, .vpp2 must BOTH use this order.
+
+PWDFT uses ONE convention everywhere: the pspw order above, for all four files
+and all of p, d, f:
+
+    p: (y,z,x)   d: (xy, yz, z², zx, x²-y²)   f: (y³, xyz, y(z²), z³, x(z²), z(x²-y²), x³)
+
+This order is encoded by m_prj in Psp1d_Hamann and must be matched by ALL FOUR
+writers, for ALL of p, d, f:
+    vpp_generate_spline        (.vpp)
+    vpp2_generate_stress_spline(.vpp2)
+    cpp_generate_nonlocal_spline   (.cpp)
+    cpp2_generate_stress_spline    (.cpp2)
+Changing the order requires changing all four (and m_prj) together, then
+regenerating all four files.
+
+WHY IT MATTERS: the pair (vnl, dvnl) is contracted slot-for-slot in the stress
+routines, so a permutation in one file but not its pair pairs the wrong l and
+breaks Bus:
+
+  gamma (pspw path):   sw1[l]    = <psi|vnl_l>            (from .vpp)
+                       sw3[u,s]  = <psi| d_s vnl . G_u>   (from .vpp2)
+                       Bus[u,s]  = Re( sw1*[l] * sw3[u,s] )
+
+  band  (cpp2 path):   zsw1[l]   = <psi|vnl_l>            (from .cpp)
+                       zsw3[u,s] = <psi| d_s vnl . G_u>   (from .cpp2)
+                       Bus[u,s]  = Re( zsw1*[l] * zsw3[u,s] )
+
+Such a bug is invisible at gamma (centrosymmetric G-shell cancels per-m
+permutations in the k-sum) and invisible in the Hamiltonian (Gijl is m-blind,
+so vnl alone still gives correct energies). ONLY band / non-cubic stress
+exposes it.
+*** Validate stress fixes on a NON-CUBIC cell; the cubic test cannot catch this. ***
+
+Reference block orders (pspw), for all four writers:
+
+p - channel:
+  T=uy, dTdu=(0,1,0)
+  T=uz, dTdu=(0,0,1)
+  T=ux, dTdu=(1,0,0)
+
+d - channel:
+  T=ux*uy,              dTdu=(uy,ux,0)
+  T=uy*uz,              dTdu=(0,uz,uy)
+  T=(3uz²-1)/(2√3),     dTdu=(0,0,6uz/(2√3))
+  T=uz*ux,              dTdu=(uz,0,ux)
+  T=(ux²-uy²)/2,        dTdu=(ux,-uy,0)
+
+f - channel:
+  T=uy*(3(1-uz²)-4uy²)/√24,   dTdu=(0,(3(1-uz²)-12uy²)/√24,-6uy*uz/√24)
+  T=ux*uy*uz,                 dTdu=(uy*uz,ux*uz,ux*uy)
+  T=uy*(5uz²-1)/√40,          dTdu=(0,(5uz²-1)/√40,10uy*uz/√40)
+  T=uz*(5uz²-3)/√60,          dTdu=(0,0,(15uz²-3)/√60)
+  T=ux*(5uz²-1)/√40,          dTdu=((5uz²-1)/√40,0,10ux*uz/√40)
+  T=uz*(ux²-uy²)/2,           dTdu=(ux*uz,-uy*uz,(ux²-uy²)/2)
+  T=ux*(4ux²-3(1-uz²))/√24,   dTdu=((12ux²-3(1-uz²))/√24,0,6ux*uz/√24)
+
+s - channel (all routines):
+  T=1, dTdu=(0,0,0); radial DD read from dvnlD (slot 0*lmaxnray)
+
+*/
+
+
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -28,6 +100,540 @@
 #include "compressed_io.hpp"
 
 namespace pwdft {
+
+
+// **************** DEBUGGING routines here!!!! **************************
+
+
+static bool cpp2_read_header(char *fname, char *comment, int *psp_type,
+                             int *version, int nfft[], double unita[],
+                             char *atom, double *amass, double *zv,
+                             std::vector<double> &kvectors)
+{
+   int i, ifound;
+   int nbrillouin;
+   double rcore;
+
+   ifound = cfileexists(fname);
+
+   if (ifound)
+   {
+      openfile(5, fname, "r");
+      //cread(5, comment, 80);
+      //comment[79] = '\0';
+      //i = 78;
+      //while (comment[i] == ' ')
+      //  comment[i--] = '\0';
+
+      //ifound &= iread(5, psp_type, 1);
+      ifound &= iread(5, version, 1);
+      ifound &= iread(5, nfft, 3);
+      dread(5, unita, 9);
+      /*
+      cread(5, atom, 2);
+      dread(5, amass, 1);
+      dread(5, zv, 1);
+
+      int lmax, locp, nmax, nprj;
+      ifound &= iread(5, &lmax, 1);
+      ifound &= iread(5, &locp, 1);
+      ifound &= iread(5, &nmax, 1);
+
+      double rc[lmax+1];
+      dread(5, rc, (lmax+1));
+      ifound &= iread(5, &nprj, 1);
+
+      if (nprj>0)
+      {
+         int n_projector[nprj], l_projector[nprj], m_projector[nprj], b_projector[nprj];
+         int rsize=nmax*nmax*(lmax+1);
+         double Gijl[rsize];
+
+         ifound &= iread(5, n_projector, nprj);
+         ifound &= iread(5, l_projector, nprj);
+         ifound &= iread(5, m_projector, nprj);
+         //ifound &= iread(5, b_projector, nprj);
+         if (ifound) dread(5, Gijl, rsize);
+      }
+      */
+
+      if (ifound)
+      { 
+         //dread(5, &rcore, 1);
+         
+         ifound &= iread(5, &nbrillouin, 1);
+           
+           
+         if ((nbrillouin>0) && (nbrillouin<100000))
+         {    
+            kvectors.resize(3*nbrillouin);
+            dread(5, kvectors.data(), 3*nbrillouin);
+         } 
+         else
+            ifound = 0;
+
+      }
+
+      closefile(5);
+   }
+
+   return (ifound > 0);
+}
+
+
+static bool cpp2_formatter_check(CGrid *mygrid, char *fname, const int psp_version)
+{
+   char comment[80], atom[3];
+   int psp_type, version, nfft[3];
+   double unita[9], amass, zv;
+   std::vector<double> kvectors;
+
+   double tol = 1.0e-9;
+   int ireformat;
+
+   ireformat = 1;
+   if (mygrid->c3db::parall->is_master()) {
+     if (cpp2_read_header(fname, comment, &psp_type, &version, nfft, unita, atom, &amass, &zv, kvectors))
+     {
+        bool reformat = false;
+        for (auto i = 0; i < 9; ++i)
+           reformat = reformat || (std::fabs(mygrid->lattice->unita1d(i) - unita[i]) > tol);
+        reformat = reformat || (mygrid->nx != nfft[0]);
+        reformat = reformat || (mygrid->ny != nfft[1]);
+        reformat = reformat || (mygrid->nz != nfft[2]);
+        reformat = reformat || (psp_version != version);
+        reformat = reformat || (kvectors.size()/3 != mygrid->nbrillouin);
+
+        if (!reformat)
+           for (auto k=0; k<3*(mygrid->mybrillouin->nbrillouin); ++k)
+           {
+              double dk = std::abs(kvectors[k] - mygrid->mybrillouin->kvector[k]);
+              reformat = reformat || (dk > 1.0e-8);
+           }
+
+        if (!reformat)
+           ireformat = 0;
+     }
+   }
+   mygrid->c3db::parall->Brdcst_iValue(0, 0, &ireformat);
+
+
+   return (ireformat == 1);
+}
+
+
+                        
+/*******************************************
+ *                                         *
+ *                cpp2_read_2              *
+ *                                         *
+ *******************************************/
+static void cpp2_read_2(CGrid *mygrid, char *fname2, char *comment, int *psp_type, int *version,
+                        int *nfft, double *unita, char *atom, double *amass, double *zv,
+                        int *lmmax, int *lmax, int *locp, int *nmax, double **rc, int *nprj,
+                        int **n_projector, int **l_projector, int **m_projector,
+                        int **b_projector, double **Gijl,  bool *semicore,
+                        double *rcore, double **ncore, double *dvl, double **dvnl,
+                        std::ostream &coutput)
+{
+   nwpw_timing_function ftimer(50);
+   int i, nn;
+   double *tmp2, *prj;
+   Parallel *parall = mygrid->c3db::parall;
+   int taskid   = parall->taskid();
+   int taskid_k = parall->taskid_k();
+
+   //*rlocal = 0.0;
+
+   if (parall->base_stdio_print)
+      coutput << std::endl << " reading formatted psp filename: " << fname2 << std::endl;
+
+   if (parall->is_master())
+   {
+      openfile(5, fname2, "r");
+      //cread(5, comment, 80);
+      //comment[79] = '\0';
+      //i = 78;
+      //while (comment[i] == ' ')
+      //  comment[i--] = '\0';
+
+      //iread(5, psp_type, 1);
+      iread(5, version, 1);
+      iread(5, nfft, 3);
+      dread(5, unita, 9);
+      //cread(5, atom, 2);
+      //dread(5, amass, 1);
+      //dread(5, zv, 1);
+      //iread(5, lmax, 1);
+      //iread(5, locp, 1);
+      //iread(5, nmax, 1);
+   }
+   //parall->Brdcst_cValues(0, 0, 80, comment);
+   //parall->Brdcst_iValue(0, 0, psp_type);
+   parall->Brdcst_iValue(0, 0, version);
+   parall->Brdcst_iValues(0, 0, 3, nfft);
+   parall->Brdcst_Values(0, 0, 9, unita);
+   //parall->Brdcst_cValues(0, 0, 2, atom);
+   //parall->Brdcst_Values(0, 0, 1, amass);
+   //parall->Brdcst_Values(0, 0, 1, zv);
+   //parall->Brdcst_iValue(0, 0, lmax);
+   //parall->Brdcst_iValue(0, 0, locp);
+   //parall->Brdcst_iValue(0, 0, nmax);
+   //*lmmax = ((*lmax) + 1) * ((*lmax) + 1) - (2 * (*locp) + 1);
+
+   //if (*psp_type == 4)
+   //   *n1dbasis = *locp;
+   //else
+   //   *n1dbasis = *lmax + 1;
+
+   /*
+   *rc = new (std::nothrow) double[*lmax + 1]();
+   if (parall->is_master())
+   {
+      dread(5, *rc, *lmax + 1);
+      iread(5, nprj, 1);
+   }
+   parall->Brdcst_Values(0, 0, *lmax + 1, *rc);
+   parall->Brdcst_iValue(0, 0, nprj);
+   if (*nprj > 0)
+   {
+      *n_projector = new int[*nprj]();
+      *l_projector = new int[*nprj]();
+      *m_projector = new int[*nprj]();
+      *b_projector = new int[*nprj]();
+      if (parall->is_master())
+      {
+         iread(5, *n_projector, *nprj);
+         iread(5, *l_projector, *nprj);
+         iread(5, *m_projector, *nprj);
+         iread(5, *b_projector, *nprj);
+      }
+      parall->Brdcst_iValues(0, 0, *nprj, *n_projector);
+      parall->Brdcst_iValues(0, 0, *nprj, *l_projector);
+      parall->Brdcst_iValues(0, 0, *nprj, *m_projector);
+      parall->Brdcst_iValues(0, 0, *nprj, *b_projector);
+
+      nn = (*nmax) * (*nmax) * (*lmax + 1);
+      if (*psp_type == 4)
+         nn *= 5;
+      *Gijl = new (std::nothrow) double[nn]();
+      if (parall->is_master())
+         dread(5, *Gijl, nn);
+      parall->Brdcst_Values(0, 0, nn, *Gijl);
+   }
+
+   if (parall->is_master())
+   {
+     dread(5, rcore, 1);
+   }
+   parall->Brdcst_Values(0, 0, 1, rcore);
+   if (*rcore > 0.0)
+     *semicore = true;
+   else
+     *semicore = false;
+   */
+
+   /* read in miscellaneous paw energies and 1d wavefunctions */
+
+  
+   /* readin kvectors and then ignore */
+   int nbrillouin;
+   if (parall->is_master()) 
+   {
+      double kv[3];
+      iread(5, &nbrillouin, 1);
+      for (auto nb=0; nb<nbrillouin; ++nb) 
+         dread(5, kv, 3);
+   }     
+   parall->Brdcst_iValue(0, 0, &nbrillouin);
+      
+   /* readin dvl 3d block */
+   tmp2 = new (std::nothrow) double[mygrid->nfft3d]();
+   mygrid->r_read(5, tmp2, -1, -1, true);
+   mygrid->r_pack(0, tmp2);
+   mygrid->rr_pack_copy(0, tmp2, dvl); 
+
+      
+   /* reading vnl 3d block */
+   if (*nprj > 0) 
+   {  
+      *dvnl = new (std::nothrow) double[mygrid->nbrillq * 3 * (*nprj) * (mygrid->npack1_max())]();
+      //prj = *dvnl;
+      for (auto nb=0; nb<nbrillouin; ++nb)
+      {  
+         int nbq = mygrid->ktoindex(nb);
+         int pk  = mygrid->ktop(nb);
+         int nbq1 = nbq + 1;
+
+         prj = *dvnl + nbq*3*(*nprj)*mygrid->npack1_max();
+
+         for (i=0; i<3*(*nprj); ++i)
+         {
+            mygrid->r_read(5, tmp2, -1, pk, true);
+            if (pk==taskid_k)
+            {
+               mygrid->r_pack(nbq1, tmp2);
+               mygrid->rr_pack_copy(nbq1, tmp2, prj + (i*mygrid->npack1_max()) );
+            }
+         }
+      }
+   }
+
+   if (*semicore) 
+   {
+     nn = 5 * mygrid->npack(0);
+     *ncore = new (std::nothrow) double[nn]();
+     prj = *ncore;
+
+     mygrid->r_read(5, tmp2, -1, -1, true);
+     mygrid->r_pack(0, tmp2);
+     mygrid->rr_pack_copy(0, tmp2, prj);
+   }
+
+   delete[] tmp2;
+
+   if (parall->is_master())
+     closefile(5);
+}
+
+
+
+
+/*******************************************
+ *                                         *
+ *                cpp2_write_2             *
+ *                                         *
+ *******************************************/
+static void cpp2_write_2(CGrid *mygrid, char *fname2, char *comment, int psp_type, int version,
+                         int *nfft, double *unita, char *atom, double amass, double zv, int lmmax,
+                         int lmax, int locp, int nmax, double *rc, int nprj, int *n_projector,
+                         int *l_projector, int *m_projector, int *b_projector, double *Gijl,
+                         bool semicore, double rcore, double *ncore, double *dvl, double *dvnl,
+                         std::ostream &coutput)
+{
+   nwpw_timing_function ftimer(50); 
+   int nn;
+   double *prj;
+   Parallel *parall = mygrid->c3db::parall;
+   int taskid   = parall->taskid();
+   int taskid_k = parall->taskid_k();
+         
+   // double tmp2[mygrid->nfft3d];
+   double *tmp2 = new (std::nothrow) double[mygrid->nfft3d]();
+            
+   if (parall->base_stdio_print)
+      coutput << std::endl
+              << " writing formatted psp filename: " << fname2 << std::endl;
+
+   if (parall->is_master())
+   {
+      openfile(6, fname2, "w");
+      //comment[79] = '\0';
+      //cwrite(6, comment, 80);
+
+      //iwrite(6, &psp_type, 1);
+      iwrite(6, &version, 1);
+      iwrite(6, nfft, 3);
+      dwrite(6, unita, 9);
+      //cwrite(6, atom, 2);
+      //dwrite(6, &amass, 1);
+      //dwrite(6, &zv, 1);
+      //iwrite(6, &lmax, 1);
+
+      //if (psp_type == 4)
+      //   iwrite(6, &n1dbasis, 1);
+      //else
+      //   iwrite(6, &locp, 1);
+      //iwrite(6, &nmax, 1);
+
+      //dwrite(6, rc, lmax + 1);
+      //iwrite(6, &nprj, 1);
+
+      if (nprj > 0)
+      {
+         //iwrite(6, n_projector, nprj);
+         //iwrite(6, l_projector, nprj);
+         //iwrite(6, m_projector, nprj);
+         //iwrite(6, b_projector, nprj);
+      }
+      nn = nmax*nmax*(lmax + 1);
+      //dwrite(6, Gijl, nn);
+
+      //dwrite(6, &rcore, 1);
+      // double x = mygrid->parall->SumAll(0,1.0); // Probably not needed!!
+
+   }
+
+   /* write out brillouin zone */
+   int nbrillouin = mygrid->mybrillouin->nbrillouin;
+   
+   if (parall->is_master())
+   {
+      iwrite(6, &nbrillouin, 1);
+      for (auto nb=0; nb<nbrillouin; ++nb)
+         dwrite(6, mygrid->mybrillouin->kvector+3*nb, 3);
+   }
+
+   /* write out vl 3d block */
+   mygrid->tt_pack_copy(0, dvl, tmp2);
+   mygrid->t_unpack(0, tmp2);
+   mygrid->t_write_buffer(6, tmp2, 0,0);
+
+   /* write out vnl 3d block */
+   if (nprj > 0)
+   {
+      //prj = vnl;
+      for (auto nb=0; nb<nbrillouin; ++nb)
+      {
+
+         int nbq = mygrid->ktoindex(nb);
+         int pk  = mygrid->ktop(nb);
+
+         prj = dvnl + nbq*3*(nprj)*mygrid->npack1_max();
+         for (auto i=0; i<3*(nprj); ++i)
+         {
+            if (pk==taskid_k)
+            {
+               mygrid->tt_pack_copy(nbq+1, prj+i*mygrid->npack1_max(), tmp2);
+               mygrid->t_unpack(nbq+1, tmp2);
+            }
+            mygrid->t_write_buffer(6, tmp2,0,pk);
+         }
+      }
+   }
+
+   /* write out semicore 3d block */
+   if (semicore)
+   {
+      prj = ncore;
+
+      mygrid->tt_pack_copy(0, prj, tmp2);
+      mygrid->t_unpack(0, tmp2);
+      mygrid->t_write_buffer(6, tmp2, 0,0);
+   }
+
+   delete[] tmp2;
+
+   if (parall->is_master())
+      closefile(6);
+}
+
+
+
+
+
+
+/*******************************************
+ *                                         *
+ *              cpp2_generate_2            *
+ *                                         *
+ *******************************************/
+
+static void cpp2_generate_2(// input
+                            CGrid* mygrid, 
+                            char* pspname,
+                            char* fname2,     // <-- *.cpp2
+                            int psp_type,
+                            int version,
+                            int nfft[3],
+                            double* unita,
+                            bool semicore,
+                            int nprj,
+                            // output
+                            double *dvl,
+                            double **dvnl,
+                            double **dncore,
+                            std::ostream& coutput)
+{
+   int i, nn;
+   double *tmp2, *prj;
+   Parallel *myparall = mygrid->c3db::parall;
+
+   if ((psp_type == 0) || (psp_type == 9))
+   {
+      int nray = mygrid->n_ray();          
+      Psp1d_Hamann psp1d(myparall,pspname,version);
+ 
+      //atom[0] = psp1d.atom[0];
+      //atom[1] = psp1d.atom[1];
+      double amass = psp1d.amass;
+      double zv = psp1d.zv;
+      //for (auto i = 0; i < 80; ++i)
+      //   comment[i] = psp1d.comment[i];
+ 
+      //psp_type = psp1d.psp_type;
+      //version = psp1d.version;
+ 
+      int lmax = psp1d.lmax;
+      int locp = psp1d.locp;
+      int nmax = psp1d.nmax;
+      int lmmax = ((lmax) + 1) * ((lmax) + 1) - (2 * (locp) + 1);
+ 
+
+      int nprj      = psp1d.nprj;
+      double rcore  = psp1d.rcore;
+      double rlocal = psp1d.rlocal;
+
+      /*  allocate and generate ray formatted grids */
+      double *G_ray = mygrid->generate_G_ray();
+      double *dvl_ray = new (std::nothrow) double[nray]();
+      double *dvnl_ray = new (std::nothrow) double[2*(psp1d.lmax + 1 + psp1d.n_extra) * nray]();
+      double *rho_sc_k_ray = new (std::nothrow) double[2 * nray]();
+
+      psp1d.cpp2_generate_stress_ray(myparall, nray, G_ray, dvl_ray, dvnl_ray, rho_sc_k_ray);
+
+
+      /* filter the ray formatted grids */
+      double ecut = mygrid->lattice->ecut();
+      double wcut = mygrid->lattice->wcut();
+      util_filter(nray, G_ray, ecut, dvl_ray);
+
+      int nchan = (psp1d.lmax + 1 + psp1d.n_extra);
+      for (int l=0; l<nchan; ++l)
+      {
+         util_filter(nray, G_ray, wcut, &(dvnl_ray[l*nray]));
+         util_filter(nray, G_ray, wcut, &(dvnl_ray[1*nchan*nray + l*nray]));
+      }
+      if (semicore)
+      {
+         util_filter(nray, G_ray, ecut, rho_sc_k_ray);
+         util_filter(nray, G_ray, ecut, &(rho_sc_k_ray[nray]));
+      }
+
+      /* allocate dvnl and  generate formated grids */
+      *dvnl = new (std::nothrow) double[(mygrid->nbrillq)*3*(psp1d.nprj) * (mygrid->npack1_max())]();
+      if (semicore)
+         *dncore = new (std::nothrow) double[4 * mygrid->npack(0)]();
+      
+
+      /*  generate formatted grids using splines */
+      psp1d.cpp2_generate_stress_local_spline(mygrid, nray, G_ray, dvl_ray, rho_sc_k_ray, dvl, *dncore);
+
+
+
+      /*  generate formatted grids using splines */
+      for (auto nbq=0; nbq<(mygrid->nbrillq); ++nbq)
+         psp1d.cpp2_generate_stress_nonlocal_spline(mygrid,nbq,mygrid->pbrill_kvector(nbq),nray,G_ray,dvnl_ray,*dvnl);
+
+
+
+      //psp1d.cpp2_generate_stress_spline(mygrid, nray, G_ray, dvl_ray, dvnl_ray,
+      //                                  rho_sc_k_ray, dvl, *dvnl, *dncore);
+
+      /* deallocate ray formatted grids */
+      delete[] rho_sc_k_ray;
+      delete[] dvnl_ray;
+      delete[] dvl_ray;
+      delete[] G_ray;
+
+   }
+}
+
+
+// **************** DEBUGGING routines here!!!! **************************
+
+
+
 
 /*******************************************
  *                                         *
@@ -1362,12 +1968,12 @@ static void cpp_generate(CGrid *mygrid, char *pspname, char *fname, char *commen
  *                                         *
  *******************************************/
 static void cpp2_read(CGrid *mygrid, char *fname2, char *comment, int *psp_type, int *version,
-                     int *nfft, double *unita, char *atom, double *amass, double *zv,
-                     int *lmmax, int *lmax, int *locp, int *nmax, double **rc, int *nprj,
-                     int **n_projector, int **l_projector, int **m_projector,
-                     int **b_projector, double **Gijl,  bool *semicore,
-                     double *rcore, double **ncore, double *dvl, double **dvnl,
-                     std::ostream &coutput)
+                      int *nfft, double *unita, char *atom, double *amass, double *zv,
+                      int *lmmax, int *lmax, int *locp, int *nmax, double **rc, int *nprj,
+                      int **n_projector, int **l_projector, int **m_projector,
+                      int **b_projector, double **Gijl,  bool *semicore,
+                      double *rcore, double **ncore, double *dvl, double **dvnl,
+                      std::ostream &coutput)
 {
    nwpw_timing_function ftimer(50);
    int i, nn;
@@ -1658,7 +2264,6 @@ static void cpp2_write(CGrid *mygrid, char *fname2, char *comment, int psp_type,
  *              cpp2_generate              *
  *                                         *
  *******************************************/
-
 static void cpp2_generate(// input
                           CGrid* mygrid, 
                           char* pspname,
@@ -2087,19 +2692,18 @@ CPseudopotential::CPseudopotential(Ion *myionin, Cneb *mycnebin,
          strcat(fname2, ".cpp2");
          control.add_permanent_dir(fname2);
 
-         if (cpp_formatter_check(mycneb, fname2, psp_version))
+         if (cpp2_formatter_check(mycneb, fname2, psp_version))
          {
-   //std::cout << " into cpp2_generate" << std::endl;
             strcpy(pspname, myion->atom(ia));
             strcat(pspname, ".psp");
             control.add_permanent_dir(pspname);
 
-            cpp2_generate(mycneb, pspname, fname2,
+            cpp2_generate_2(mycneb, pspname, fname2,
                           psp_type[ia], psp_version,
                           nfft, unita, semicore[ia], nprj[ia],
                           dvl[ia], &dvnl_ptr, &dncore_ptr, coutput);
 
-            cpp2_write(mycneb, fname2, comment[ia], psp_type[ia], psp_version,
+            cpp2_write_2(mycneb, fname2, comment[ia], psp_type[ia], psp_version,
                        nfft, unita, aname, amass[ia], zv[ia], lmmax[ia],
                        lmax[ia], locp[ia], nmax[ia], rc[ia], nprj[ia],
                        n_projector[ia], l_projector[ia], m_projector[ia], b_projector[ia],
@@ -2109,7 +2713,7 @@ CPseudopotential::CPseudopotential(Ion *myionin, Cneb *mycnebin,
          else
          {
             int version_local = 0;
-            cpp2_read(mycneb, fname2, comment[ia], &psp_type[ia], &version_local, nfft, unita,
+            cpp2_read_2(mycneb, fname2, comment[ia], &psp_type[ia], &version_local, nfft, unita,
                       aname, &amass[ia], &zv[ia], &lmmax[ia], &lmax[ia], &locp[ia],
                       &nmax[ia],&rc_ptr, &nprj[ia], &n_ptr, &l_ptr, &m_ptr, &b_ptr,
                       &G_ptr, &semicore[ia], &rcore[ia], &dncore_ptr,
@@ -3890,7 +4494,6 @@ void CPseudopotential::v_local_euv(const double *dng, const double *vc, double *
    double fion[3];
    this->v_local(vl, false, dng, fion);
    const double elocal = mycneb->cc_pack_dot(0, const_cast<double*>(dng), vl);
-   std::cout << "ELOCAL =" << elocal << std::endl;
 
    const double *g_segments[3] = {
       mycneb->Gpackxyz(0, 0),
@@ -4048,11 +4651,6 @@ void CPseudopotential::v_nonlocal_euv(const double *psi, double *stress, double 
          // ---- zsw1(l, n) = <psi_n | prj_l> ----
          mycneb->cc_pack_inprjzdot(nbq1, nn, nprj[ia], const_cast<double*>(psi_k), prjtmp, zsw1);
          mycneb->c3db::parall->Vector_SumAll(1, 2*nn*nprj[ia], zsw1);
-
-         std::cout << "ii=" << ii << " ia=" << ia << " zsw1: ";
-         for (auto q=0; q<(2*nn*nprj[ia]); ++q)
-             std::cout << zsw1[q] << " ";
-         std::cout << std::endl << std::endl;
 
          // ---- sw2 = Gijl * sw1 ----
          Multiply_Gijl_zsw1(nn, nprj[ia], nmax[ia], lmax[ia],
@@ -4232,5 +4830,205 @@ std::string CPseudopotential::print_pspall()
  
    return stream.str();
 }
+
+
+// **************** DEBUGGING routines here!!!! **************************
+
+
+void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, double *occ)
+{  
+   std::fill(stress, stress + 9, 0.0);
+   if (!has_stress()) return;
+   
+   constexpr double pi   = units::PI;
+   const double     scal = 1.0 / (2.0 * pi);
+      
+   const int    nn      = mycneb->neq[0] + mycneb->neq[1];
+   const int    ispin   = mycneb->ispin;
+   const int    nbrillq = mycneb->nbrillq;
+   const int    nshift0 = mycneb->npack1_max();
+   const int    nshift  = 2*nshift0;
+   const double omega   = mycneb->lattice->omega();
+   const double scal2   = 1.0 / omega;
+
+   // scale_factor = (2/omega) * (3 - ispin)  -- same as the existing code
+   const double scale_factor = 2.0 * scal2 * (3 - ispin);
+
+   std::vector<double> exi_vec(nshift);    
+   std::vector<double> prjtmp_vec(9*nprj_max*nshift);
+   std::vector<double> tmp2_vec(nshift0);  
+   std::vector<double> zsw1_vec(2 * nn * nprj_max);
+   std::vector<double> zsw2_vec(2 * nn * nprj_max);
+   std::vector<double> zsw3_vec(2 * 9 * nn);
+ 
+   double *exi    = exi_vec.data(); 
+   double *prjtmp = prjtmp_vec.data();
+   double *tmp2   = tmp2_vec.data();
+   double *zsw1   = zsw1_vec.data();
+   double *zsw2   = zsw2_vec.data();
+   double *zsw3   = zsw3_vec.data();
+
+   double hm[9];
+   for (int j=0; j<3; ++j)
+   for (int i=0; i<3; ++i)
+      hm[i+3*j] = scal * mycneb->lattice->unitg(i,j);
+
+   std::array<double, 9> Bus{};
+
+   for (int nbq=0; nbq<nbrillq; ++nbq)
+   {
+      const int nbq1        = nbq + 1;
+      const int npack1      = mycneb->npack(nbq1);
+      const double weight_k = mycneb->pbrill_weight(nbq);
+
+      // G-vectors for this k-point (1-based index into CGrid)
+      const double *g_seg[3] = {
+         mycneb->Gpackxyz(nbq1, 0),
+         mycneb->Gpackxyz(nbq1, 1),
+         mycneb->Gpackxyz(nbq1, 2)
+      };
+
+      const double *psi_k = psi + nbq*nshift*nn;
+
+      for (int ii=0; ii<myion->nion; ++ii)
+      {
+         const int ia = myion->katm[ii];
+         if (nprj[ia] <= 0) continue;
+
+         /* generate zsw1's and projectors */
+         mystrfac->strfac_pack_cxr(nbq1, nbq, ii, exi);
+
+         // ---- prjtmp(l) = vnl(nbq, l) * exi ----
+
+        //*********************************************
+        //**** calculate F^(lm)_I = <psi|vnl(nlm)> ****
+        //*********************************************
+
+         for (int l=0; l<nprj[ia]; ++l)
+         {
+            const bool sd_function = !(l_projector[ia][l] & 1);
+            double *prj   = prjtmp + l*nshift;
+            double *vnlprj = vnl[ia] + (l + nbq*nprj[ia])*nshift0;
+
+            if (sd_function)
+               mycneb->tcc_pack_Mul(nbq1,vnlprj,exi,prj);
+            else
+               mycneb->tcc_pack_iMul(nbq1,vnlprj,exi,prj);
+
+         }
+
+         // ---- zsw1(l, n) = <psi_n | prj_l> ----
+         mycneb->cc_pack_inprjzdot(nbq1, nn, nprj[ia], const_cast<double*>(psi_k), prjtmp, zsw1);
+         mycneb->c3db::parall->Vector_SumAll(1, 2*nn*nprj[ia], zsw1);
+
+
+         // ---- sw2 = Gijl * sw1 ----
+         Multiply_Gijl_zsw1(nn, nprj[ia], nmax[ia], lmax[ia],
+                            n_projector[ia], l_projector[ia], m_projector[ia],
+                            Gijl[ia], zsw1, zsw2);
+         if (ispin==1) 
+         {
+            int ntmp = 2*nn*nprj[ia];
+            int one = 1;
+            double alpha = 2.0;
+            DSCAL_PWDFT(ntmp, alpha, zsw2, one);
+         }
+         // zsw1 = conj(zsw2)
+         for (int n=0; n<nn*nprj[ia]; ++n)
+         {
+            zsw1[2*n]   =  zsw2[2*n];      // Re(zsw2)
+            zsw1[2*n+1] = -zsw2[2*n+1];    // -Im(zsw2)
+         }
+
+         // ---- dF/dhus and Bus accumulation ----
+         for (int l=0; l<nprj[ia]; ++l)
+         {
+            const bool sd_function = !(l_projector[ia][l] & 1);
+
+            for (int s=0; s<3; ++s)
+            {
+               // dvnl layout: (nbq, 3*l+s, G)
+               const double *dvnlprj = dvnl[ia] + nbq*(3*nprj[ia]*nshift0) + (3*l+s)*nshift0;
+
+
+               for (int u=0; u<3; ++u)
+               {
+                  // tmp2 = dvnlprj * G_u
+                  mycneb->rrr_pack_Mul(nbq1, dvnlprj, const_cast<double*>(g_seg[u]), tmp2);
+
+                  // prj = tmp2 * exi (or i*tmp2*exi)
+                  double *prj = prjtmp + u  *nprj[ia]*nshift
+                                       + s*3*nprj[ia]*nshift;
+                  if (sd_function)
+                     mycneb->tcc_pack_Mul(nbq1,tmp2,exi,prj);
+                  else
+                     mycneb->tcc_pack_iMul(nbq1,tmp2,exi,prj);
+
+
+                  // zsw3(u, s) = <psi | prj>  (complex-packed into zsw3)
+                  mycneb->cc_pack_nzdot(nbq1,nn,
+                                        const_cast<double*>(psi_k), prj,
+                                        zsw3 + 2*(u*nn + s*3*nn));
+               }
+            }
+
+            if (occ != nullptr)
+            {
+               for (int i=0; i<nn; ++i)
+               {
+                  for (int s=0; s<3; ++s)
+                  for (int u=0; u<3; ++u)
+                  {
+                     const double z1x  = zsw1[2*(i + l*nn)];
+                     const double z1y  = zsw1[2*(i + l*nn)+1];
+                     const double z3x = zsw3[2*(i + u*nn + s*3*nn)];
+                     const double z3y = zsw3[2*(i + u*nn + s*3*nn) + 1];
+                     double ctmpr = z1x*z3x - z1y*z3y;
+                     Bus[u+3*s] -= occ[i + nbq*nn]*weight_k*2.0*ctmpr/omega;
+                  }
+               }
+            }
+            else
+            {
+               for (int i=0; i<nn; ++i)
+               {
+                  const double z1x  = zsw1[2*(i + l*nn)];
+                  const double z1y  = zsw1[2*(i + l*nn)+1];
+                  for (int s=0; s<3; ++s)
+                  for (int u=0; u<3; ++u)
+                  {  
+                     const double z3x = zsw3[2*(i + u*nn + s*3*nn)];
+                     const double z3y = zsw3[2*(i + u*nn + s*3*nn) + 1];
+                     double ctmpr = z1x*z3x - z1y*z3y;
+
+                     Bus[u+3*s] -= weight_k*2.0*ctmpr/omega;
+                  }
+               }
+            }
+
+         } //l
+      } //ii
+   } //nbq
+
+   // after the nbq loop, before the final stress computation
+   mycneb->c3db::parall->Vector_SumAll(3, 9, Bus.data());
+
+   for (int v=0; v<3; ++v)
+   for (int u=0; u<3; ++u)
+   {
+      double e = 0.0;
+      for (int s=0; s<3; ++s)
+         e += Bus[u+3*s] * hm[s+3*v];
+      stress[u+3*v] = e;
+   }
+
+}
+
+
+
+
+// **************** DEBUGGING routines here!!!! **************************
+
+
 
 } // namespace pwdft

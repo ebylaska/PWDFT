@@ -1204,6 +1204,59 @@ public:
       inuse[ic] = false;
    }
 
+   /**************************************
+    *                                    *
+    *           CN2t_stride_zgemm        *
+    *                                    *
+    **************************************/
+   void CN2t_stride_zgemm(int ne, int nprj, int npack, int npack1_max, double *alpha, double *host_a,
+                        double *host_b, double *beta, double *host_c) {
+
+      b_prj = host_b;
+      ib_prj[0] = fetch_dev_mem_indx(((size_t) tile_npack2_max) * ((size_t)nprj));
+      if (tile_fac > 1)
+         ib_prj[1] = fetch_dev_mem_indx(((size_t) tile_npack2_max) * ((size_t)nprj));
+      int ic = fetch_dev_mem_indx(((size_t) 2*ne) * ((size_t)nprj));
+
+      NWPW_CUBLAS_ERROR(cublasSetMatrixAsync(2*ne, nprj, sizeof(double), host_c, 2*ne, dev_mem[ic], 2*ne, stream[0]));
+
+      if (tile_fac > 1)
+         NWPW_CUBLAS_ERROR(cublasSetMatrixAsync(tile_npack2[0], ne, sizeof(double), a_psi+tile_start2[0], 2*npack1_max, dev_mem[ia_psi[0]], tile_npack2[0], stream[0]));
+      NWPW_CUBLAS_ERROR(cublasSetMatrixAsync(tile_npack2[0],  nprj, sizeof(double), b_prj+tile_start2[0], 2*npack1_max, dev_mem[ib_prj[0]], tile_npack2[0], stream[0]));
+
+      double beta0[2] = {beta[0],beta[1]};
+      for (auto tt = 0; tt < tile_fac; ++tt)                                   
+       {                                                                       
+         int ttp1 = tt + 1; 
+         if (ttp1 < tile_fac) 
+         {
+            NWPW_CUBLAS_ERROR(cublasSetMatrixAsync(tile_npack2[ttp1], ne, sizeof(double), a_psi+tile_start2[ttp1], 2*npack1_max,
+                                                   dev_mem[ia_psi[ttp1%2]], tile_npack2[ttp1], stream[ttp1 % 2]));
+            NWPW_CUBLAS_ERROR(cublasSetMatrixAsync(tile_npack2[ttp1], nprj, sizeof(double), b_prj+tile_start2[ttp1], 2*npack1_max,
+                                                   dev_mem[ib_prj[ttp1%2]], tile_npack2[ttp1], stream[ttp1 % 2]));
+         }
+         NWPW_CUDA_ERROR(cudaStreamSynchronize(stream[tt % 2]));
+         NWPW_CUBLAS_ERROR(cublasZgemm(master_handle,matC,matN,ne,nprj,tile_npack1[tt],
+                                       reinterpret_cast<const cuDoubleComplex*>(alpha),
+                                       reinterpret_cast<const cuDoubleComplex*>(dev_mem[ia_psi[tt%2]]),tile_npack1[tt],
+                                       reinterpret_cast<const cuDoubleComplex*>(dev_mem[ib_prj[tt%2]]),tile_npack1[tt],
+                                       reinterpret_cast<const cuDoubleComplex*>(beta0),
+                                       reinterpret_cast<cuDoubleComplex*>(dev_mem[ic]),ne));
+
+         //NWPW_CUBLAS_ERROR(cublasDgemm(master_handle, matT, matN, ne, nprj, tile_npack2[tt], &alpha,
+         //                              dev_mem[ia_psi[tt % 2]], tile_npack2[tt],
+         //                              dev_mem[ib_prj[tt % 2]], tile_npack2[tt],
+         //                              &beta0,
+         //                              dev_mem[ic], ne));
+         beta0[0] = 1.0;
+         beta0[1] = 0.0;
+      }
+      cudaMemcpy(host_c, dev_mem[ic], 2*ne*nprj*sizeof(double), cudaMemcpyDeviceToHost);
+
+      inuse[ic] = false;
+   }
+
+
 
 
    /**************************************

@@ -108,6 +108,14 @@ void gdevice2::CN2_zgemm(int ne, int nprj, int npack, int npack1_max, double *al
       mygdevice2->CN2_zgemm(ne, nprj, npack, npack1_max, alpha, a, b, beta, c);
 }
 
+
+void gdevice2::CN2t_zgemm(int ne, int nprj, int npack, int npack1_max,
+                          double *alpha, double *a, double *b,
+                          double *beta, double *c) {
+   if (mygdevice2 != nullptr)
+      mygdevice2->CN2t_zgemm(ne, nprj, npack, npack1_max, alpha, a, b, beta, c);
+}
+
 void gdevice2::NC2_zgemm(int npack1_max, int npack, int ne, int nprj, double *alpha, double *a, double *b,
                          double *beta, double *c) {
 #if defined(NWPW_SYCL) || defined(NWPW_CUDA) || defined(NWPW_HIP)

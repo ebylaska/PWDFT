@@ -39,6 +39,7 @@ public:
    void NN1_zgemm(int, int, int, double *, double *, double *, double *, double *);
    void CN1_zgemm(int, int, int, double *, double *, double *, double *, double *);
    void CN2_zgemm(int, int, int, int, double *, double *, double *, double *, double *);
+   void CN2t_zgemm(int, int, int, int, double *, double *, double *, double *, double *);
    void NC2_zgemm(int, int, int, int, double *, double *, double *, double *, double *);
 
 
