@@ -104,7 +104,6 @@ namespace pwdft {
 
 // **************** DEBUGGING routines here!!!! **************************
 
-
 static bool cpp2_read_header(char *fname, char *comment, int *psp_type,
                              int *version, int nfft[], double unita[],
                              char *atom, double *amass, double *zv,
@@ -119,17 +118,17 @@ static bool cpp2_read_header(char *fname, char *comment, int *psp_type,
    if (ifound)
    {
       openfile(5, fname, "r");
-      //cread(5, comment, 80);
-      //comment[79] = '\0';
-      //i = 78;
-      //while (comment[i] == ' ')
-      //  comment[i--] = '\0';
+      cread(5, comment, 80);
+      comment[79] = '\0';
+      i = 78;
+      while (comment[i] == ' ')
+        comment[i--] = '\0';
 
-      //ifound &= iread(5, psp_type, 1);
+      ifound &= iread(5, psp_type, 1);
       ifound &= iread(5, version, 1);
       ifound &= iread(5, nfft, 3);
       dread(5, unita, 9);
-      /*
+      
       cread(5, atom, 2);
       dread(5, amass, 1);
       dread(5, zv, 1);
@@ -155,11 +154,11 @@ static bool cpp2_read_header(char *fname, char *comment, int *psp_type,
          //ifound &= iread(5, b_projector, nprj);
          if (ifound) dread(5, Gijl, rsize);
       }
-      */
+      
 
       if (ifound)
       { 
-         //dread(5, &rcore, 1);
+         dread(5, &rcore, 1);
          
          ifound &= iread(5, &nbrillouin, 1);
            
@@ -251,42 +250,42 @@ static void cpp2_read_2(CGrid *mygrid, char *fname2, char *comment, int *psp_typ
    if (parall->is_master())
    {
       openfile(5, fname2, "r");
-      //cread(5, comment, 80);
-      //comment[79] = '\0';
-      //i = 78;
-      //while (comment[i] == ' ')
-      //  comment[i--] = '\0';
+      cread(5, comment, 80);
+      comment[79] = '\0';
+      i = 78;
+      while (comment[i] == ' ')
+        comment[i--] = '\0';
 
-      //iread(5, psp_type, 1);
+      iread(5, psp_type, 1);
       iread(5, version, 1);
       iread(5, nfft, 3);
       dread(5, unita, 9);
-      //cread(5, atom, 2);
-      //dread(5, amass, 1);
-      //dread(5, zv, 1);
-      //iread(5, lmax, 1);
-      //iread(5, locp, 1);
-      //iread(5, nmax, 1);
+      cread(5, atom, 2);
+      dread(5, amass, 1);
+      dread(5, zv, 1);
+      iread(5, lmax, 1);
+      iread(5, locp, 1);
+      iread(5, nmax, 1);
    }
-   //parall->Brdcst_cValues(0, 0, 80, comment);
-   //parall->Brdcst_iValue(0, 0, psp_type);
+   parall->Brdcst_cValues(0, 0, 80, comment);
+   parall->Brdcst_iValue(0, 0, psp_type);
    parall->Brdcst_iValue(0, 0, version);
    parall->Brdcst_iValues(0, 0, 3, nfft);
    parall->Brdcst_Values(0, 0, 9, unita);
-   //parall->Brdcst_cValues(0, 0, 2, atom);
-   //parall->Brdcst_Values(0, 0, 1, amass);
-   //parall->Brdcst_Values(0, 0, 1, zv);
-   //parall->Brdcst_iValue(0, 0, lmax);
-   //parall->Brdcst_iValue(0, 0, locp);
-   //parall->Brdcst_iValue(0, 0, nmax);
-   //*lmmax = ((*lmax) + 1) * ((*lmax) + 1) - (2 * (*locp) + 1);
+   parall->Brdcst_cValues(0, 0, 2, atom);
+   parall->Brdcst_Values(0, 0, 1, amass);
+   parall->Brdcst_Values(0, 0, 1, zv);
+   parall->Brdcst_iValue(0, 0, lmax);
+   parall->Brdcst_iValue(0, 0, locp);
+   parall->Brdcst_iValue(0, 0, nmax);
+   *lmmax = ((*lmax) + 1) * ((*lmax) + 1) - (2 * (*locp) + 1);
 
    //if (*psp_type == 4)
    //   *n1dbasis = *locp;
    //else
    //   *n1dbasis = *lmax + 1;
 
-   /*
+   
    *rc = new (std::nothrow) double[*lmax + 1]();
    if (parall->is_master())
    {
@@ -306,12 +305,12 @@ static void cpp2_read_2(CGrid *mygrid, char *fname2, char *comment, int *psp_typ
          iread(5, *n_projector, *nprj);
          iread(5, *l_projector, *nprj);
          iread(5, *m_projector, *nprj);
-         iread(5, *b_projector, *nprj);
+         //iread(5, *b_projector, *nprj);
       }
       parall->Brdcst_iValues(0, 0, *nprj, *n_projector);
       parall->Brdcst_iValues(0, 0, *nprj, *l_projector);
       parall->Brdcst_iValues(0, 0, *nprj, *m_projector);
-      parall->Brdcst_iValues(0, 0, *nprj, *b_projector);
+      //parall->Brdcst_iValues(0, 0, *nprj, *b_projector);
 
       nn = (*nmax) * (*nmax) * (*lmax + 1);
       if (*psp_type == 4)
@@ -331,7 +330,7 @@ static void cpp2_read_2(CGrid *mygrid, char *fname2, char *comment, int *psp_typ
      *semicore = true;
    else
      *semicore = false;
-   */
+  
 
    /* read in miscellaneous paw energies and 1d wavefunctions */
 
@@ -428,38 +427,38 @@ static void cpp2_write_2(CGrid *mygrid, char *fname2, char *comment, int psp_typ
    if (parall->is_master())
    {
       openfile(6, fname2, "w");
-      //comment[79] = '\0';
-      //cwrite(6, comment, 80);
+      comment[79] = '\0';
+      cwrite(6, comment, 80);
 
-      //iwrite(6, &psp_type, 1);
+      iwrite(6, &psp_type, 1);
       iwrite(6, &version, 1);
       iwrite(6, nfft, 3);
       dwrite(6, unita, 9);
-      //cwrite(6, atom, 2);
-      //dwrite(6, &amass, 1);
-      //dwrite(6, &zv, 1);
-      //iwrite(6, &lmax, 1);
+      cwrite(6, atom, 2);
+      dwrite(6, &amass, 1);
+      dwrite(6, &zv, 1);
+      iwrite(6, &lmax, 1);
 
       //if (psp_type == 4)
       //   iwrite(6, &n1dbasis, 1);
       //else
-      //   iwrite(6, &locp, 1);
-      //iwrite(6, &nmax, 1);
+         iwrite(6, &locp, 1);
+      iwrite(6, &nmax, 1);
 
-      //dwrite(6, rc, lmax + 1);
-      //iwrite(6, &nprj, 1);
+      dwrite(6, rc, lmax + 1);
+      iwrite(6, &nprj, 1);
 
       if (nprj > 0)
       {
-         //iwrite(6, n_projector, nprj);
-         //iwrite(6, l_projector, nprj);
-         //iwrite(6, m_projector, nprj);
+         iwrite(6, n_projector, nprj);
+         iwrite(6, l_projector, nprj);
+         iwrite(6, m_projector, nprj);
          //iwrite(6, b_projector, nprj);
       }
       nn = nmax*nmax*(lmax + 1);
-      //dwrite(6, Gijl, nn);
+      dwrite(6, Gijl, nn);
 
-      //dwrite(6, &rcore, 1);
+      dwrite(6, &rcore, 1);
       // double x = mygrid->parall->SumAll(0,1.0); // Probably not needed!!
 
    }
@@ -996,10 +995,10 @@ static void cpp_read(CGrid *mygrid, char *fname, char *comment, int *psp_type, i
    parall->Brdcst_iValue(0, 0, nmax);
    *lmmax = ((*lmax) + 1) * ((*lmax) + 1) - (2 * (*locp) + 1);
 
-   if (*psp_type == 4)
-      *n1dbasis = *locp;
-   else
-      *n1dbasis = *lmax + 1;
+   //if (*psp_type == 4)
+   //   *n1dbasis = *locp;
+   //else
+   //   *n1dbasis = *lmax + 1;
  
    *rc = new (std::nothrow) double[*lmax + 1]();
    if (parall->is_master()) 
@@ -1350,9 +1349,9 @@ static void cpp_write(CGrid *mygrid, char *fname, char *comment, int psp_type, i
       dwrite(6, &amass, 1);
       dwrite(6, &zv, 1);
       iwrite(6, &lmax, 1);
-      if (psp_type == 4)
-         iwrite(6, &n1dbasis, 1);
-      else
+      //if (psp_type == 4)
+      //   iwrite(6, &n1dbasis, 1);
+      //else
          iwrite(6, &locp, 1);
       iwrite(6, &nmax, 1);
      
@@ -2044,12 +2043,12 @@ static void cpp2_read(CGrid *mygrid, char *fname2, char *comment, int *psp_type,
          iread(5, *n_projector, *nprj);
          iread(5, *l_projector, *nprj);
          iread(5, *m_projector, *nprj);
-         iread(5, *b_projector, *nprj);
+         //iread(5, *b_projector, *nprj);
       }
       parall->Brdcst_iValues(0, 0, *nprj, *n_projector);
       parall->Brdcst_iValues(0, 0, *nprj, *l_projector);
       parall->Brdcst_iValues(0, 0, *nprj, *m_projector);
-      parall->Brdcst_iValues(0, 0, *nprj, *b_projector);
+      //parall->Brdcst_iValues(0, 0, *nprj, *b_projector);
 
       nn = (*nmax) * (*nmax) * (*lmax + 1);
       if (*psp_type == 4)
@@ -2191,7 +2190,7 @@ static void cpp2_write(CGrid *mygrid, char *fname2, char *comment, int psp_type,
          iwrite(6, n_projector, nprj);
          iwrite(6, l_projector, nprj);
          iwrite(6, m_projector, nprj);
-         iwrite(6, b_projector, nprj);
+         //iwrite(6, b_projector, nprj);
       }
       nn = nmax*nmax*(lmax + 1);
       dwrite(6, Gijl, nn);
@@ -2640,7 +2639,7 @@ CPseudopotential::CPseudopotential(Ion *myionin, Cneb *mycnebin,
       // call psp_paw_init()
       /*
       mypaw_compcharge = new Paw_compcharge(myion,mycneb,control,nprj,n1dbasis,psp_type,
-                                           lmax,sigma,nprj_max,l_projector,m_projector,
+                                            lmax,sigma,nprj_max,l_projector,m_projector,
                                             b_projector,comp_charge_matrix,hartree_matrix);
       mypaw_xc = new Paw_xc(myion,mycneb,control,nprj,n1dbasis,n1dgrid,psp_type,
                             lmax,l_projector,m_projector,b_projector);
