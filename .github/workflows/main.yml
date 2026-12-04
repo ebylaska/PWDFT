@@ -23,13 +23,13 @@ jobs:
 
     strategy:
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-24.04]
         mpi: [openmpi]
         include:
-        - os: ubuntu-latest
+        - os: ubuntu-24.04
           mpi: mpich
           install-mpi: sudo apt install -y mpich libmpich-dev
-        - os: ubuntu-latest
+        - os: ubuntu-24.04
           mpi: openmpi
           install-mpi: sudo apt install -y openmpi-bin libopenmpi-dev
     #    - os: macos-latest
