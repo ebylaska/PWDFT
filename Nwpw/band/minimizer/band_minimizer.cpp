@@ -785,9 +785,9 @@ int band_minimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
          coutput << std::endl;
       }
 
-      rtdbjson["pspw"]["stress"]     = std::vector<double>(stress, stress+9);
-      rtdbjson["pspw"]["stress_sym"] = std::vector<double>(stress_sym, stress_sym+9);
-      rtdbjson["pspw"]["lstress"]    = std::vector<double>(lstress, lstress+6);
+      rtdbjson["band"]["stress"]     = std::vector<double>(stress, stress+9);
+      rtdbjson["band"]["stress_sym"] = std::vector<double>(stress_sym, stress_sym+9);
+      rtdbjson["band"]["lstress"]    = std::vector<double>(lstress, lstress+6);
 
       rtdbjson["driver"]["numerical_grid"]["nx"] = mygrid.nx;
       rtdbjson["driver"]["numerical_grid"]["ny"] = mygrid.ny;

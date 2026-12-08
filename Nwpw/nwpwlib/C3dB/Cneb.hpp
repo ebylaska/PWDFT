@@ -123,6 +123,14 @@ public:
       return ptr;
    }
 
+   double *g_nallocate_nbrillq(const int nblock) 
+   {
+      double *ptr;
+      //ptr = new (std::nothrow) double[nblock * nbrillq * 2*(neq[0]+neq[1]) * CGrid::npack(1)]();
+      ptr = new (std::nothrow) double[nblock * nbrillq * 2*(neq[0]+neq[1]) * CGrid::npack1_max()]();
+      return ptr;
+   }
+
    double *g_allocate_nbrillq_all() 
    {
       double *ptr;

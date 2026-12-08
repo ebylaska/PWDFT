@@ -53,16 +53,19 @@ double band_cgsd_bfgsminimize(Solid &mysolid, band_Geodesic *mygeodesic,
   sum1 = mygrid->gg_traceall(G0, G0);
   Enew = total_energy;
 
-  if (current_iteration == 0) {
-    psi_lmbfgs.start(G0);
-    mygrid->gg_copy(G0, S0);
-  } else {
-    psi_lmbfgs.fetch(tmin, G0, S0);
-
-    // reset to gradient if <S0|G0> <= 0.0
-    double kappa = mygrid->gg_traceall(G0, S0);
-    if (kappa <= 0.0)
+  if (current_iteration == 0) 
+  {
+      psi_lmbfgs.start(G0);
       mygrid->gg_copy(G0, S0);
+  } 
+  else 
+  {
+     psi_lmbfgs.fetch(tmin, G0, S0);
+
+     // reset to gradient if <S0|G0> <= 0.0
+     double kappa = mygrid->gg_traceall(G0, S0);
+     if (kappa <= 0.0)
+       mygrid->gg_copy(G0, S0);
   }
 
   /******************************************

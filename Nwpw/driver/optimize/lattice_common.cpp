@@ -271,21 +271,26 @@ json compute_egs_values(const int option,
 
     json request = json::parse(rtdbstring);
 
+    const std::string task = request.value("current_task", std::string{});
+    const std::string method = (task.find("pspw") != std::string::npos) ? "pspw" : "band";
+
     if (option == 1)
     {
-       request["current_task"] = "task pspw energy";
+       request["current_task"] = "task " + method + " energy";
        request["nwpw"]["includestress"] = false;
        request["driver"]["trial_evaluation"] = true;   // NEW
     }
     else if (option == 2)
     {
-       request["current_task"] = "task pspw gradient";
+       //request["current_task"] = "task pspw gradient";
+       request["current_task"] = "task " + method + " gradient";
        request["nwpw"]["includestress"] = false;
        request["driver"]["trial_evaluation"] = false;
     }
     else // option == 3
     {
-       request["current_task"] = "task pspw stress";
+       //request["current_task"] = "task pspw stress";
+       request["current_task"] = "task " + method + " stress";
        request["nwpw"]["includestress"] = true;
        request["driver"]["trial_evaluation"] = false;
     }
@@ -314,6 +319,7 @@ json compute_egs_values(const int option,
        backend = &output["band"];
     else
        throw std::runtime_error("compute_egs_values: neither pspw nor band results found");
+
 
     const json& backend_result = *backend;
 

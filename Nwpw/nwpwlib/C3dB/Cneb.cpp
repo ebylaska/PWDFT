@@ -2623,6 +2623,7 @@ void Cneb::fwf_Multiply(const int mb, double *psi1, double *hml, double *alpha,
    int npack1 =   CGrid::npack1_max();
    int npack2 = 2*CGrid::npack1_max();
 
+
    if (parallelized) 
    {
       if (mb==-1)
@@ -2685,7 +2686,7 @@ void Cneb::fwf_Multiply(const int mb, double *psi1, double *hml, double *alpha,
       for (auto ms=ms1; ms<ms2; ++ms) 
       {
          int n = ne[ms];
-         //std::cout << "Into NN_zgemm" << std::endl;
+
          c3db::mygdevice.NN_zgemm(npack1,n,n,alpha,psi1+shift1,npack1,hml+mshift1,n,beta,psi2+shift1,npack1);
          //std::cout << "Out  NN_zgemm" << std::endl;
       
