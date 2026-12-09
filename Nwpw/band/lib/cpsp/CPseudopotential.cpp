@@ -2672,7 +2672,8 @@ CPseudopotential::CPseudopotential(Ion *myionin, Cneb *mycnebin,
 
 
    // stressexist
-   bool need_stress = control.compute_stress() || control.cell_optimize() || control.parrinello_rahman();
+   bool need_stress = control.compute_stress() || control.cell_optimize() || control.parrinello_rahman() 
+                                               || control.task()==10 || control.task()==11 || control.task()==12;
 
    if (need_stress)
    {
@@ -4493,6 +4494,7 @@ void CPseudopotential::v_local_euv(const double *dng, const double *vc, double *
    double fion[3];
    this->v_local(vl, false, dng, fion);
    const double elocal = mycneb->cc_pack_dot(0, const_cast<double*>(dng), vl);
+
 
    const double *g_segments[3] = {
       mycneb->Gpackxyz(0, 0),

@@ -2247,7 +2247,8 @@ Pseudopotential::Pseudopotential(Ion *myionin, Pneb *mypnebin,
    }
 
    // stressexist
-   bool need_stress = control.compute_stress() || control.cell_optimize() || control.parrinello_rahman();
+   bool need_stress = control.compute_stress() || control.cell_optimize() || control.parrinello_rahman() 
+                                               || control.task()==10 || control.task()==11 || control.task()==12;
 
    if (need_stress)
    {
