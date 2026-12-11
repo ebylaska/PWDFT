@@ -5014,6 +5014,15 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
    // after the nbq loop, before the final stress computation
    mycneb->c3db::parall->Vector_SumAll(3, 9, Bus.data());
 
+   // symmetrize Bus in-place
+   for (int u=0; u<3; ++u)
+      for (int s=u+1; s<3; ++s) 
+      {
+         double avg = 0.5 * (Bus[u+3*s] + Bus[s+3*u]);
+         Bus[u+3*s] = avg;
+         Bus[s+3*u] = avg;
+      }
+
    for (int v=0; v<3; ++v)
    for (int u=0; u<3; ++u)
    {
