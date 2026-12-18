@@ -3548,7 +3548,8 @@ int parse_task(std::string rtdbstring)
       {
          // Compound Tasks (Checked before baseline signatures)
          if (mystring_contains(task_str, "elastic"))             return 12;
-         if (mystring_contains(task_str, "sella"))               return 13;
+         if (mystring_contains(task_str, "fdcheck"))               return 13;
+         //if (mystring_contains(task_str, "sella"))               return 13;
          if (mystring_contains(task_str, "ensemble_energy"))     return 14;
          if (mystring_contains(task_str, "ensemble_gradient"))   return 15;
          if (mystring_contains(task_str, "ensemble_stress"))     return 16;
@@ -3579,7 +3580,8 @@ int parse_task(std::string rtdbstring)
       {
          // Compound Tasks (Checked before baseline signatures)
          if (mystring_contains(task_str, "elastic"))             return 32;
-         if (mystring_contains(task_str, "sella"))               return 33;
+         if (mystring_contains(task_str, "fdcheck"))               return 33;
+         //if (mystring_contains(task_str, "sella"))               return 33;
          if (mystring_contains(task_str, "ensemble_energy"))     return 34;
          if (mystring_contains(task_str, "ensemble_gradient"))   return 35;
          if (mystring_contains(task_str, "ensemble_stress"))     return 36;

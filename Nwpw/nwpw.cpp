@@ -1189,6 +1189,16 @@ int main(int argc, char *argv[]) {
         MPI_Barrier(MPI_COMM_WORLD);
         ierr += pwdft::driver_optimizer(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::pspw_minimizer);
      }
+     if (task == 13)
+     {
+        if (oprint)
+           std::cout << std::endl
+                     << "Running pspw fdcheck - rtdbstr = "
+                     << rtdbstr << std::endl
+                     << std::endl;
+        MPI_Barrier(MPI_COMM_WORLD);
+        ierr += pwdft::driver_fdcheck(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::pspw_minimizer);
+     }
 
      /* pspw_compound_driver */
      /* 12-20: pspw elastic, Sella, and Ensemble matrix blocks */
@@ -1214,6 +1224,17 @@ int main(int argc, char *argv[]) {
         MPI_Barrier(MPI_COMM_WORLD);
         ierr += pwdft::driver_optimizer(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::band_minimizer);
      }
+     if (task == 33)
+     {
+        if (oprint)
+           std::cout << std::endl
+                     << "Running band fdcheck - rtdbstr = "
+                     << rtdbstr << std::endl
+                     << std::endl;
+        MPI_Barrier(MPI_COMM_WORLD);
+        ierr += pwdft::driver_fdcheck(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::band_minimizer);
+     }
+
      /* band_compound_driver */
      /* 32-40: band elastic, Sella, and Ensemble matrix blocks */
      /* 32 - band elastic task */

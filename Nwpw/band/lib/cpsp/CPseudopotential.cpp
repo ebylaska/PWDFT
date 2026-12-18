@@ -4881,6 +4881,10 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
       const int nbq1        = nbq + 1;
       const int npack1      = mycneb->npack(nbq1);
       const double weight_k = mycneb->pbrill_weight(nbq);
+      std::cout << "nbq=" << nbq << " weight_k=" << weight_k << std::endl;
+
+      // --- NEW: get k-vector for this k-point ---
+      double *kv = mycneb->pbrill_kvector(nbq);
 
       // G-vectors for this k-point (1-based index into CGrid)
       const double *g_seg[3] = {
@@ -4888,6 +4892,15 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
          mycneb->Gpackxyz(nbq1, 1),
          mycneb->Gpackxyz(nbq1, 2)
       };
+
+      // --- NEW: build G + k arrays ---
+      std::vector<double> gk[3];
+      for (int u=0; u<3; ++u) 
+       {
+         gk[u].resize(npack1);
+         for (int i=0; i<npack1; ++i)
+            gk[u][i] = g_seg[u][i] + kv[u];
+      }
 
       const double *psi_k = psi + nbq*nshift*nn;
 
@@ -4955,7 +4968,10 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
                for (int u=0; u<3; ++u)
                {
                   // tmp2 = dvnlprj * G_u
-                  mycneb->rrr_pack_Mul(nbq1, dvnlprj, const_cast<double*>(g_seg[u]), tmp2);
+                  //mycneb->rrr_pack_Mul(nbq1, dvnlprj, const_cast<double*>(g_seg[u]), tmp2);
+
+                  // tmp2 = dvnlprj * (G_u + k_u)
+                  mycneb->rrr_pack_Mul(nbq1, dvnlprj, const_cast<double*>(gk[u].data()), tmp2);
 
                   // prj = tmp2 * exi (or i*tmp2*exi)
                   double *prj = prjtmp + u  *nprj[ia]*nshift
@@ -5028,7 +5044,7 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
    {
       double e = 0.0;
       for (int s=0; s<3; ++s)
-         e += Bus[u+3*s] * hm[s+3*v];
+         e += Bus[u+3*s]*hm[s+3*v];
       stress[u+3*v] = e;
    }
 

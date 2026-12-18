@@ -88,6 +88,8 @@ public:
    cElectron_Operators *myelectron;
    CPseudopotential *mypsp;
 
+   bool do_stress_all_components=true;
+
  
    // --- Primary quantum state (mirrored between ψ1 and ψ2) ---
    double *psi1,*rho1,*rho1_all,*dng1; // Current orbitals, densities, and fftd densities

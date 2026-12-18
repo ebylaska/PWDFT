@@ -5,6 +5,7 @@
 #include <iostream>
 #include <string>
 #include <iomanip>
+
 //
 //#include "iofmt.hpp"
 #include "Parallel.hpp"
@@ -313,10 +314,54 @@ int driver_optimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream
       else  symmetry_info.system = "unknown";
    }
 
+
+
    if (oprint) 
    {
       std::ios_base::sync_with_stdio();
       constexpr int width = 78;
+
+
+      const std::string task = parse_json.contains("current_task") && parse_json["current_task"].is_string()
+                             ? parse_json["current_task"].get<std::string>()
+                             : std::string{"unknown"};
+      const std::string methodname = task.find("band") != std::string::npos ? "band" :
+                                     task.find("pspw") != std::string::npos ? "pspw" :
+                                     "unknown";
+
+      std::array<int, 3> grid;
+      std::array<double, 3> shift{0.0, 0.0, 0.0};
+      int  nkpt_eff = 0;
+      int  nkpt_orig = 0;
+      bool have_mp    = false;
+      bool have_shift = false;
+      bool have_nkpt = false;
+      if (parse_json.contains("nwpw") && parse_json["nwpw"].contains("brillouin_zone"))
+      {
+         const auto& bz = parse_json["nwpw"]["brillouin_zone"];
+         if (bz.contains("monkhorst-pack")
+             && bz["monkhorst-pack"].is_array()
+             && bz["monkhorst-pack"].size() == 3)
+         {
+            for (int i = 0; i < 3; ++i)
+               grid[i] = bz["monkhorst-pack"][i].get<int>();
+            have_mp = true;
+         }
+         if (bz.contains("monkhorst-pack-shift")
+             && bz["monkhorst-pack-shift"].is_array()
+             && bz["monkhorst-pack-shift"].size() == 3)
+         {
+            for (int i = 0; i < 3; ++i)
+               shift[i] = bz["monkhorst-pack-shift"][i].get<double>();
+            have_shift = true;
+         }
+
+         if (bz.contains("num_kpoints_effective") && bz["num_kpoints_effective"].is_number_integer())
+            nkpt_eff = bz["num_kpoints_effective"].get<int>();
+         if (bz.contains("num_kpoints_original") && bz["num_kpoints_original"].is_number_integer())
+            nkpt_orig = bz["num_kpoints_original"].get<int>();
+         have_nkpt = (nkpt_eff > 0 || nkpt_orig > 0);
+      }
 
       coutput << '\n'
               << tag << std::string(width, '=') << '\n'
@@ -325,13 +370,29 @@ int driver_optimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream
               << tag << '\n'
               << tag << "  Architecture                   : NWChem-style driver dispatch\n"
               << tag << "  Role                           : top-level orchestration layer\n"
-              << tag << "  Backend                        : PSPW or band minimizer callback\n"
+              << tag << "  Backend                        : " + methodname + " callback\n" 
               << tag << "  Implementation                 : NorthwestEx C++ driver\n"
               << tag << "  Method                         : Grassmann/Stiefel manifold\n" 
               << tag << std::endl;
+      if (have_mp)
+      {
+         coutput << tag << "  Monkhorst-Pack grid            : " << grid[0] << " x " << grid[1] << " x " << grid[2];
+         if (have_shift)
+            coutput << "  shift = (" << shift[0] << ", " << shift[1] << ", " << shift[2] << ")";
+         coutput << std::endl;
+         if (have_nkpt)
+         {
+            coutput << tag << "  Irreducible k-points           : " << nkpt_eff;
+            if (nkpt_orig > 0 && nkpt_orig != nkpt_eff)
+               coutput << " (reduced from " << nkpt_orig << " by symmetry)";
+            coutput << '\n';
+         }
+         coutput << tag << std::endl;
+      }
+
       if (symmetry_info.has_symmetry())
       {
-         coutput << tag << "  Symmetry information:            " << std::endl;
+         coutput << tag << "  Symmetry information:" << std::endl;
          coutput << tag << "      Space group name           : " << symmetry_info.space_group_name << std::endl;
          coutput << tag << "      Space group number         : " << symmetry_info.ita_number << " (ITC)" <<  std::endl;
          coutput << tag << "      Symmetry type              : " << symmetry_info.type << std::endl;

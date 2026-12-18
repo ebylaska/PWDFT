@@ -245,6 +245,7 @@ void scale_cubic_cell(std::string& rtdbstring, const double scale)
 // Missing backend fields come back as null JSON values.
 //
 // option:
+//     0 -> noit_energy    (current_task = "task pspw energy")
 //     1 -> energy    (current_task = "task pspw energy")
 //     2 -> gradient  (current_task = "task pspw gradient")
 //     3 -> stress    (current_task = "task pspw stress", includestress = true)
@@ -266,7 +267,7 @@ json compute_egs_values(const int option,
 {
     if (minimizer == nullptr)
         throw std::invalid_argument("compute_egs_values: null minimizer");
-    if (option < 1 || option > 3)
+    if (option < -1 || option > 3)
         throw std::invalid_argument("compute_egs_values: invalid option");
 
     json request = json::parse(rtdbstring);
@@ -274,7 +275,13 @@ json compute_egs_values(const int option,
     const std::string task = request.value("current_task", std::string{});
     const std::string method = (task.find("pspw") != std::string::npos) ? "pspw" : "band";
 
-    if (option == 1)
+    if (option == -1)
+    {
+       request["current_task"] = "task " + method + " noit_energy";
+       request["nwpw"]["includestress"] = false;
+       request["driver"]["trial_evaluation"] = true;   // NEW
+    }
+    else if (option == 1)
     {
        request["current_task"] = "task " + method + " energy";
        request["nwpw"]["includestress"] = false;
@@ -325,10 +332,13 @@ json compute_egs_values(const int option,
 
     json result = json::object();
     result["energy"]     = backend_result.value("energy",     json{});
+    result["energies"]   = backend_result.value("energies",   json{});   
     result["gradient"]   = backend_result.value("gradient",   json{});
     result["stress"]     = backend_result.value("stress",     json{});
     result["stress_sym"] = backend_result.value("stress_sym", json{});
     result["lstress"]    = backend_result.value("lstress",    json{});
+
+    result["debug_stress"] = backend_result.value("debug_stress",     json{});
 
     rtdbstring = std::move(rtdbstring1);
 

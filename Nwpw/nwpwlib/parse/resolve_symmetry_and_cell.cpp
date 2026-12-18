@@ -1256,10 +1256,10 @@ std::string resolve_symmetry_and_cell(std::string rtdbstring)
           expanded_symbols,
           expanded_coords_xyz);
 
-      std::cout << "Expanded atoms: "
-                << symbols.size() << " -> "
-                << expanded_symbols.size()
-                << std::endl;
+      //std::cout << "Expanded atoms: "
+      //          << symbols.size() << " -> "
+      //          << expanded_symbols.size()
+      //          << std::endl;
 
       const std::size_t expanded_nion = expanded_symbols.size();
       std::vector<double> expanded_masses;
