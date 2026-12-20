@@ -3035,9 +3035,11 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
    }
  
    /* allocate spline second-derivative arrays */
-   const int lmaxnray = (lmax + 1 + n_extra) * nray;
-   double *dvnl_splineray     = new double[2 * lmaxnray];
-   double *tmp_splineray      = new double[nray];
+   const int lmaxnray = (lmax+1+n_extra)*nray;
+   //double *dvnl_splineray     = new double[2*lmaxnray];
+   //double *tmp_splineray      = new double[nray];
+   double dvnl_splineray[2*lmaxnray];
+   double tmp_splineray[nray];
  
    double *dvnlD  = dvnl_ray;
    double *dvnlDD = dvnl_ray + lmaxnray;
@@ -3128,6 +3130,7 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
             const double sumy = dTdux*duxdGy + dTduy*duydGy + dTduz*duzdGy;
             const double sumz = dTdux*duxdGz + dTduy*duydGz + dTduz*duzdGz;
 
+             
             --lcount;
             dvnl[k + (0 + 3*lcount)*npack1_max] = DD*T*ux + D*sumx;
             dvnl[k + (1 + 3*lcount)*npack1_max] = DD*T*uy + D*sumy;
@@ -3285,40 +3288,30 @@ void Psp1d_Hamann::cpp2_generate_stress_nonlocal_spline(CGrid *mygrid,
             }
       }
    }
+
+    /*
+    const int ch = indx[0 + 1*5];
+    int nshift0 = mygrid->npack1_max();
+    int nbq1=  nbq+1;
+    int l=0;
+    int s=0;
+    double gsum  = 0.0;
+    for (int i=0; i<nray; ++i) gsum += dvnl_ray[i];
+    std::cout << "nbq1=" << nbq1 <<  " dvnl_raysuml=" << gsum << std::endl;
+  
+        //double *dvnlprj = dvnl + nbq*(3*nprj*nshift0) + (3*l+s)*nshift0;
+        double *dvnlprj = dvnl +  (3*l+s)*nshift0;
+
+               double usum = mygrid->rr_pack_dot(nbq1,dvnlprj,dvnlprj);;
+               std::cout << "nbq1=" << nbq1 <<  " l=" << l << " s=" << s << " USUM=" << usum << std::endl;
+   */
+
+
  
    /* cleanup */
-   delete[] tmp_splineray;
-   delete[] dvnl_splineray;
+   //delete[] tmp_splineray;
+   //delete[] dvnl_splineray;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-     
-         
-
-
-
-
-
-
-
-
-
-
-     
-         
-
-
-
 
 
 

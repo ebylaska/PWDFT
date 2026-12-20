@@ -693,7 +693,6 @@ int band_minimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
    if ((flag == 10) || (flag==11))
    {
       // --- 1. Data Initialization ---
-      double debug_stress[9] = {0.0};
       double stress[9] = {0.0};
       double stress_sym[9] = {0.0};
       double lstress[6] = {0.0};
@@ -709,8 +708,9 @@ int band_minimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
       const double gpa_to_atm  = 9869.23;
 
       // debug nonlocal psp
-      mysolid.do_stress_all_components = false;
-      band_cgsd_energy_stress(mysolid, debug_stress, hprint, coutput);
+      //double debug_stress[9] = {0.0};
+      //mysolid.do_stress_all_components = false;
+      //band_cgsd_energy_stress(mysolid, debug_stress, hprint, coutput);
 
       mysolid.do_stress_all_components = true;
       // --- 2. Computation ---
@@ -791,7 +791,7 @@ int band_minimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
          coutput << std::endl;
       }
 
-      rtdbjson["band"]["debug_stress"] = std::vector<double>(debug_stress, debug_stress+9);
+      //rtdbjson["band"]["debug_stress"] = std::vector<double>(debug_stress, debug_stress+9);
 
       rtdbjson["band"]["stress"]     = std::vector<double>(stress, stress+9);
       rtdbjson["band"]["stress_sym"] = std::vector<double>(stress_sym, stress_sym+9);

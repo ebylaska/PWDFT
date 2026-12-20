@@ -846,7 +846,6 @@ int driver_fdcheck(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
    const double energy = result.at("energy").get<double>();
    const json& stress  = result.at("stress");
    const json& lstress = result.at("lstress");
-   const json& debug_stress  = result.at("debug_stress");
 
    if (oprint)
    {
@@ -883,19 +882,9 @@ int driver_fdcheck(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
       {stress.at(6).get<double>(), stress.at(7).get<double>(), stress.at(8).get<double>()}
    };
 
-   const double debug_analytic_dE[3][3] = {
-      {debug_stress.at(0).get<double>(), debug_stress.at(1).get<double>(), debug_stress.at(2).get<double>()},
-      {debug_stress.at(3).get<double>(), debug_stress.at(4).get<double>(), debug_stress.at(5).get<double>()},
-      {debug_stress.at(6).get<double>(), debug_stress.at(7).get<double>(), debug_stress.at(8).get<double>()}
-   };
-
    double fd_dE[3][3] = { {0.0, 0.0, 0.0},
                           {0.0, 0.0, 0.0},
                           {0.0, 0.0, 0.0} };
-
-   double debug_fd_dE[3][3] = { {0.0, 0.0, 0.0},
-                                {0.0, 0.0, 0.0},
-                                {0.0, 0.0, 0.0} };
 
    for (int iv=0; iv<3; ++iv)
    for (int jv=0; jv<3; ++jv)
@@ -922,11 +911,6 @@ int driver_fdcheck(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
       //const double delta_a = fd_delta * ab[iv];
       fd_dE[iv][jv] = (ep - em) / (2.0 * fd_delta);
 
-      const json& ep_all = rp.at("energies");
-      const json& em_all = rm.at("energies");
-      double debug_ep0 = ep_all.at(7).get<double>();
-      double debug_em0 = em_all.at(7).get<double>();
-      debug_fd_dE[iv][jv] = (debug_ep0 - debug_em0) / (2.0 * fd_delta);
 
       //for (int comp = 0; comp <10; ++comp) 
       //{
@@ -969,15 +953,6 @@ int driver_fdcheck(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
                  << "  analytic = " << analytic_dE[iv][jv]
                  << "  diff = " << (fd_dE[iv][jv] - analytic_dE[iv][jv])
                  << '\n';
-
-         coutput << tag << "FD dEnonlocal/dA(" << iv << "," << jv << ")"
-                 << ": Enonlocal+ = " << std::setprecision(12) << debug_ep0
-                 << "  Enonlocal- = " << debug_em0
-                 << "  dEnonlocal/dA(" << iv << "," << jv << ") = " << debug_fd_dE[iv][jv]
-                 << "  analytic = " << debug_analytic_dE[iv][jv]
-                 << "  diff = " << (debug_fd_dE[iv][jv] - debug_analytic_dE[iv][jv])
-                 << '\n';
-
       }
    }
 

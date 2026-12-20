@@ -338,8 +338,6 @@ json compute_egs_values(const int option,
     result["stress_sym"] = backend_result.value("stress_sym", json{});
     result["lstress"]    = backend_result.value("lstress",    json{});
 
-    result["debug_stress"] = backend_result.value("debug_stress",     json{});
-
     rtdbstring = std::move(rtdbstring1);
 
     return result;

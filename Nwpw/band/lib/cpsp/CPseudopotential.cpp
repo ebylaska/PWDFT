@@ -611,8 +611,9 @@ static void cpp2_generate_2(// input
 
 
       /*  generate formatted grids using splines */
+      int qshift = 3*(psp1d.nprj) * (mygrid->npack1_max());
       for (auto nbq=0; nbq<(mygrid->nbrillq); ++nbq)
-         psp1d.cpp2_generate_stress_nonlocal_spline(mygrid,nbq,mygrid->pbrill_kvector(nbq),nray,G_ray,dvnl_ray,*dvnl);
+         psp1d.cpp2_generate_stress_nonlocal_spline(mygrid,nbq,mygrid->pbrill_kvector(nbq),nray,G_ray,dvnl_ray,*dvnl+nbq*qshift);
 
 
 
@@ -4881,7 +4882,7 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
       const int nbq1        = nbq + 1;
       const int npack1      = mycneb->npack(nbq1);
       const double weight_k = mycneb->pbrill_weight(nbq);
-      std::cout << "nbq=" << nbq << " weight_k=" << weight_k << std::endl;
+
 
       // --- NEW: get k-vector for this k-point ---
       double *kv = mycneb->pbrill_kvector(nbq);
@@ -4963,6 +4964,9 @@ void CPseudopotential::v_nonlocal_euv_2(const double *psi, double *stress, doubl
             {
                // dvnl layout: (nbq, 3*l+s, G)
                const double *dvnlprj = dvnl[ia] + nbq*(3*nprj[ia]*nshift0) + (3*l+s)*nshift0;
+
+               //double tsum = mycneb->rr_pack_dot(nbq1,dvnlprj,dvnlprj);;
+               //std::cout << "nbq1=" << nbq1 << " ii=" << ii  << " ia=" << ia << " l=" << l << " s=" << s << " TSUM=" << tsum << std::endl;
 
 
                for (int u=0; u<3; ++u)
