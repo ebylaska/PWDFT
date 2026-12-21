@@ -819,72 +819,52 @@ void band_cgsd_energy_stress(Solid &mysolid, double *stress, bool doprint, std::
  
    double tstress[9] = {};
 
-   if ((mysolid.do_stress_all_components==false) && oprint)
-      coutput << "Only nonlocal psp component" << std::endl;
-     
 
 
    //**** Kinetic energy component : dE_kin/dhuv ****
-   if (mysolid.do_stress_all_components)
-   {
-      std::memset(tstress,0.0,9*sizeof(double));
-      mysolid.psi_1ke_stress(tstress);
-      if (oprint) print_stress_array("  kinetic stress (au)   ", tstress);
-      accumulate(tstress);
-   }
+   std::memset(tstress,0.0,9*sizeof(double));
+   mysolid.psi_1ke_stress(tstress);
+   if (oprint) print_stress_array("      kinetic (au)      ", tstress);
+   accumulate(tstress);
+  
 
    //**** Coulomb energy component : dE_Coul/dhuv ****
-   if (mysolid.do_stress_all_components)
-   {
-      std::memset(tstress,0.0,9*sizeof(double));
-      mysolid.dng_1coulomb_stress(tstress);
-      if (oprint) print_stress_array("  coulomb stress (au)   ", tstress);
-      accumulate(tstress);
-   }
+   std::memset(tstress,0.0,9*sizeof(double));
+   mysolid.dng_1coulomb_stress(tstress);
+   if (oprint) print_stress_array("      coulomb (au)      ", tstress);
+   accumulate(tstress);
 
    //**** Local pseudo energy component : dE_local/dhuv ****
-   if (mysolid.do_stress_all_components)
-   {
-      std::memset(tstress,0.0,9*sizeof(double));
-      mysolid.dng_1local_stress(tstress);
-      if (oprint) print_stress_array(" local psp stress (au)  ", tstress);
-      accumulate(tstress);
-   }
+   std::memset(tstress,0.0,9*sizeof(double));
+   mysolid.dng_1local_stress(tstress);
+   if (oprint) print_stress_array("     local psp (au)     ", tstress);
+   accumulate(tstress);
 
    //**** Nonlocal pseudo energy component : dE_nolocal/dhuv ****
    std::memset(tstress,0.0,9*sizeof(double));
    mysolid.psi_1nonlocal_stress(tstress);
-   if (oprint) print_stress_array("nonlocal psp stress (au)", tstress);
+   if (oprint) print_stress_array("    nonlocal psp (au)   ", tstress);
    accumulate(tstress);
   
 
    //**** xc energy component : dE_xc/dhuv ****
-   if (mysolid.do_stress_all_components)
-   {
-      std::memset(tstress,0.0,9*sizeof(double));
-      mysolid.rho_1xc_stress(tstress);
-      if (oprint) print_stress_array("    xc stress (au)      ", tstress);
-      accumulate(tstress);
-   }
+   std::memset(tstress,0.0,9*sizeof(double));
+   mysolid.rho_1xc_stress(tstress);
+   if (oprint) print_stress_array("        xc (au)         ", tstress);
+   accumulate(tstress);
 
    //**** Core-correction xcb energy component : dE_core/dhuv ****
-   if (mysolid.do_stress_all_components)
-   {
-      std::memset(tstress,0.0,9*sizeof(double));
-      mysolid.rho_1semicore_stress(tstress);
-      if (oprint) print_stress_array("   semicore stress (au) ", tstress);
-      accumulate(tstress);
-   }
+   std::memset(tstress,0.0,9*sizeof(double));
+   mysolid.rho_1semicore_stress(tstress);
+   if (oprint) print_stress_array("     semicore (au)      ", tstress);
+   accumulate(tstress);
 
 
    //**** Ewald energy component : dE_ewald/dhuv ****
-   if (mysolid.do_stress_all_components)
-   {
-      std::memset(tstress,0.0,9*sizeof(double));
-      mysolid.ewald_stress(tstress);
-      if (oprint) print_stress_array("   ewald stress (au)    ", tstress);
-      accumulate(tstress);
-   }
+   std::memset(tstress,0.0,9*sizeof(double));
+   mysolid.ewald_stress(tstress);
+   if (oprint) print_stress_array("       ewald (au)       ", tstress);
+   accumulate(tstress);
 
 
    //**** SIC energy component : dE_SIC/dhuv ****

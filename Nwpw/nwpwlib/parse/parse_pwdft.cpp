@@ -3559,6 +3559,7 @@ int parse_task(std::string rtdbstring)
          //if (mystring_contains(task_str, "surface_ts"))          return 20;
 
          // Fundamental Tasks
+         if (mystring_contains(task_str, "stress_fd"))           return 14;
          if (mystring_contains(task_str, "relax"))               return 12;
          if (mystring_contains(task_str, "gradientstress"))      return 11;
          if (mystring_contains(task_str, "stress"))              return 10;
@@ -3591,6 +3592,7 @@ int parse_task(std::string rtdbstring)
          //if (mystring_contains(task_str, "surface_ts"))          return 40;
 
          // Fundamental Tasks
+         if (mystring_contains(task_str, "stress_fd"))           return 34;
          if (mystring_contains(task_str, "relax"))               return 32;
          if (mystring_contains(task_str, "gradientstress"))      return 31;
          if (mystring_contains(task_str, "stress"))              return 30;

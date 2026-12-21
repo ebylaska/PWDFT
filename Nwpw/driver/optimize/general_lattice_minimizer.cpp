@@ -17,7 +17,7 @@
 // The gradient of E with respect to eps is obtained directly from the
 // symmetrized stress tensor sigma returned by compute_egs_values:
 //
-//     dE/deps_ij = -V * sigma_ij
+//     dE/deps_ij = -V * sigma_ij ???
 //
 // with V = |det(h_current)|. No chain rule, no angle transformation.
 //
@@ -419,20 +419,64 @@ int general_lattice_minimizer(MPI_Comm comm,
         const Strain eps = strain_from_cell(h0_inv, h_current);
         const double V = std::abs(det3x3(h_current));
 
-        const json result = compute_egs_values(3, comm, minimizer,
-                                               rtdbstring, coutput);
+        const json result = compute_egs_values(3, comm, minimizer, rtdbstring, coutput);
         const double energy = result.at("energy").get<double>();
         const auto sigma = read_stress_sym(result);
+
+        //if (istep == 0 && oprint) {
+        //   const double delta = 1.0e-4;
+        //   Strain eps_p = eps, eps_m = eps;
+        //   eps_p[0] += delta;  eps_m[0] -= delta;
+        // 
+        //   std::string rtdb_p = rtdbstring, rtdb_m = rtdbstring;
+        //   write_strained_state(rtdb_p, strain_cell(h0, eps_p), coords_ref, eps_p);
+        //   write_strained_state(rtdb_m, strain_cell(h0, eps_m), coords_ref, eps_m);
+        // 
+        //   const double E_p = compute_egs_values(1, comm, minimizer, rtdb_p, coutput).at("energy").get<double>();
+        //   const double E_m = compute_egs_values(1, comm, minimizer, rtdb_m, coutput).at("energy").get<double>();
+        //   const double g_fd = (E_p - E_m) / (2.0 * delta);
+        // 
+        //   coutput << tag << " FD check: g_fd[0]   = " << g_fd
+        //           << "  V*sigma[0] = " << V * sigma[0]
+        //           << "  a*sigma[0] = " << std::cbrt(V) * sigma[0]
+        //           << "  ratio(V)   = " << g_fd / (V * sigma[0])
+        //           << "  ratio(a)   = " << g_fd / (std::cbrt(V) * sigma[0]) << "\n";
+        //}
 
         // Gradient of E w.r.t. strain, at the current cell.
         //
         // If lstress[0..2] in the same run are positive when the cell
         // wants to expand, then this sign is correct. Verify with a
         // finite difference on the very first call if in doubt.
+
+       Strain g{};
+       for (int i=0; i<3; ++i)
+       for (int j=0; j<3; ++j)
+       {
+          double sum = 0.0;
+          for (int k = 0; k < 3; ++k)
+             sum += h0[3*k + i] * sigma[3*k + j];   // (h0^T * sigma)_{ij}
+          g[3*i + j] = sum;
+       }
+       // symmetrize: g = 0.5 (g + g^T)
+       //for (int i = 0; i < 3; ++i)
+       //for (int j = i+1; j < 3; ++j)
+       //{
+       //   const double s = 0.5 * (g[3*i + j] + g[3*j + i]);
+       //   g[3*i+j] = s;
+       //   g[3*j+i] = s;
+       //}
+       symmetrize(g);
+
+       /*
         Strain g{};
-        for (int i = 0; i < 9; ++i)
-            g[i] = -V * sigma[i];
+        const double a0 = std::cbrt(V);   // for a cubic cell; more generally use h0
+        for (int i=0; i<9; ++i)
+            g[i] = a0 * sigma[i];
+            //g[i] = V * sigma[i];
+            //g[i] = -V * sigma[i];
         symmetrize(g);
+        */
 
         if (oprint)
         {
@@ -549,7 +593,7 @@ int general_lattice_minimizer(MPI_Comm comm,
                 break;
 
             Strain trial_eps = eps;
-            for (int i = 0; i < 9; ++i) trial_eps[i] += trial_dx[i];
+            for (int i=0; i<9; ++i) trial_eps[i] += trial_dx[i];
 
             std::string trial_rtdb = rtdbstring;
             bool wrote_ok = true;
@@ -659,9 +703,38 @@ int general_lattice_minimizer(MPI_Comm comm,
     const double V_final   = std::abs(det3x3(h_final));
     const Strain eps_final = strain_from_cell(h0_inv, h_final);
 
+    //double final_max_g = 0.0;
+    //for (int i = 0; i < 9; ++i)
+    //    final_max_g = std::max(final_max_g, std::abs(-V_final * final_sigma[i]));
+
+    //double final_max_g = 0.0;
+    //const double a_final = std::cbrt(V_final);
+    //for (int i = 0; i < 9; ++i)
+    //    final_max_g = std::max(final_max_g, std::abs(a_final * final_sigma[i]));
+
+
     double final_max_g = 0.0;
+    Strain g_final{};
+    for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+        double sum = 0.0;
+        for (int k = 0; k < 3; ++k)
+            sum += h0[3*k + i] * final_sigma[3*k + j];
+        g_final[3*i + j] = sum;
+    }
+    for (int i = 0; i < 3; ++i)
+    for (int j = i+1; j < 3; ++j)
+    {
+        const double s = 0.5 * (g_final[3*i + j] + g_final[3*j + i]);
+        g_final[3*i + j] = s;
+        g_final[3*j + i] = s;
+    }
     for (int i = 0; i < 9; ++i)
-        final_max_g = std::max(final_max_g, std::abs(-V_final * final_sigma[i]));
+       final_max_g = std::max(final_max_g, std::abs(g_final[i]));
+
+
+
     if (final_max_g < minimum_gradient)
         converged = true;
 

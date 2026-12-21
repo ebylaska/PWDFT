@@ -625,8 +625,8 @@ int pspw_minimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
          coutput << std::scientific << std::setprecision(5);
 
          // Print Primary Stress
-         print_tensor_stats("Total Stress", stress);
-         print_tensor_stats("Total Symmetrize Stress", stress_sym);
+         print_tensor_stats("Total Lattice Gradient", stress);
+         print_tensor_stats("Symmetrized Lattice Gradient", stress_sym);
        
          // Print Lattice Derivatives (L-Stress)
          coutput << "\n == Lattice Energy Derivatives ==" << std::endl;
@@ -647,6 +647,7 @@ int pspw_minimizer(MPI_Comm comm_world0, std::string &rtdbstring, std::ostream &
       rtdbjson["pspw"]["stress"]     = std::vector<double>(stress, stress+9);
       rtdbjson["pspw"]["stress_sym"] = std::vector<double>(stress_sym, stress_sym+9);
       rtdbjson["pspw"]["lstress"]    = std::vector<double>(lstress, lstress+6);
+      rtdbjson["pspw"]["transformed_stress"] = std::vector<double>(sigma, sigma+9);
 
       rtdbjson["driver"]["numerical_grid"]["nx"] = mygrid.nx;
       rtdbjson["driver"]["numerical_grid"]["ny"] = mygrid.ny;
