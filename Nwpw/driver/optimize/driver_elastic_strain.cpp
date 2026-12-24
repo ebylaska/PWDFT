@@ -1,0 +1,537 @@
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <fstream>        // <-- add (for std::ofstream)
+#include <string>
+#include <iomanip>
+
+//
+//#include "iofmt.hpp"
+#include "Parallel.hpp"
+#include "Control2.hpp"
+#include "Lattice.hpp"
+#include "Ion.hpp"
+#include "util_date.hpp"
+#include "util_cell.hpp"
+#include "mpi.h"
+
+//#include "lattice_minimizer.hpp"
+#include "lattice_common.hpp"
+#include "atom_minimizer.hpp"
+#include "alternating_optimizer.hpp"
+//#include "combined_optimizer.hpp"
+
+//#include "gdevice.hpp"
+
+
+
+
+#include "json.hpp"
+using json = nlohmann::json;
+
+
+namespace pwdft {
+
+using minimizer_function = electronic_minimizer;
+
+extern int driver_stress_fd(MPI_Comm, std::string &, std::ostream &, minimizer_function);
+
+// 6x6 matrix inversion (Gauss-Jordan with partial pivoting)
+static bool invert_6x6(const double A[36], double Ainv[36])
+{
+   double M[6][12];   // augmented [A | I]
+   for (int i = 0; i < 6; ++i) {
+      for (int j = 0; j < 6; ++j) {
+         M[i][j] = A[6*i + j];
+         M[i][6 + j] = (i == j) ? 1.0 : 0.0;
+      }
+   }
+   for (int col = 0; col < 6; ++col) {
+      // partial pivoting
+      int pivot = col;
+      double pivot_abs = std::abs(M[col][col]);
+      for (int row = col + 1; row < 6; ++row) {
+         if (std::abs(M[row][col]) > pivot_abs) {
+            pivot_abs = std::abs(M[row][col]);
+            pivot = row;
+         }
+      }
+      if (pivot_abs < 1.0e-14) return false;   // singular
+      if (pivot != col) {
+         for (int j = 0; j < 12; ++j)
+            std::swap(M[col][j], M[pivot][j]);
+      }
+      const double diag = M[col][col];
+      for (int j = 0; j < 12; ++j) M[col][j] /= diag;
+      for (int row = 0; row < 6; ++row) {
+         if (row == col) continue;
+         const double factor = M[row][col];
+         for (int j = 0; j < 12; ++j) M[row][j] -= factor * M[col][j];
+      }
+   }
+   for (int i = 0; i < 6; ++i)
+      for (int j = 0; j < 6; ++j)
+         Ainv[6*i + j] = M[i][6 + j];
+   return true;
+}
+
+
+struct VRHModuli {
+   double Bv, Br, B, Gv, Gr, G, E, nu, pugh_ratio, A_U;
+};
+
+static VRHModuli calculate_vrh_moduli(const double C_voigt[36])
+{
+   // Invert the 6x6 C_voigt -> the compliance S
+   double S[36];
+   if (!invert_6x6(C_voigt, S)) {
+      // singular — return zeros or throw
+      return VRHModuli{};
+   }
+
+   VRHModuli m;
+   // Bv = (C00 + C11 + C22 + 2*(C01 + C12 + C02)) / 9
+   m.Bv = (C_voigt[0] + C_voigt[7] + C_voigt[14]
+         + 2.0*(C_voigt[1] + C_voigt[8] + C_voigt[6])) / 9.0;
+   // Gv = (C00 + C11 + C22 - C01 - C12 - C02 + 3*(C33 + C44 + C55)) / 15
+   m.Gv = (C_voigt[0] + C_voigt[7] + C_voigt[14]
+         - C_voigt[1] - C_voigt[8] - C_voigt[6]
+         + 3.0*(C_voigt[21] + C_voigt[28] + C_voigt[35])) / 15.0;
+   // Br = 1 / (S00 + S11 + S22 + 2*(S01 + S12 + S02))
+   m.Br = 1.0 / (S[0] + S[7] + S[14] + 2.0*(S[1] + S[8] + S[6]));
+   // Gr = 15 / (4*(S00 + S11 + S22 - S01 - S12 - S02) + 3*(S33 + S44 + S55))
+   m.Gr = 15.0 / (4.0*(S[0] + S[7] + S[14] - S[1] - S[8] - S[6])
+                + 3.0*(S[21] + S[28] + S[35]));
+   m.B = 0.5*(m.Bv + m.Br);
+   m.G = 0.5*(m.Gv + m.Gr);
+   m.E = 9.0*m.B*m.G / (3.0*m.B + m.G);
+   m.nu = (3.0*m.B - 2.0*m.G) / (2.0*(3.0*m.B + m.G));
+   m.pugh_ratio = m.B / m.G;
+   m.A_U = 5.0*(m.Gv / m.Gr) + m.Bv / m.Br - 6.0;
+   return m;
+}
+
+static std::vector<std::string> independent_cij_labels(int space_group_number)
+{
+   const int n = space_group_number;
+   if (n >= 195 && n <= 230) return {"C11", "C12", "C44"};                          // cubic
+   if (n >= 168 && n <= 194) return {"C11", "C12", "C13", "C33", "C44"};             // hexagonal
+   if (n >= 149 && n <= 167) return {"C11", "C12", "C13", "C14", "C33", "C44"};      // trigonal high
+   if (n >= 143 && n <= 148) return {"C11", "C12", "C13", "C14", "C15", "C33", "C44"}; // trigonal low
+   if (n >= 89  && n <= 142) return {"C11", "C12", "C13", "C33", "C44", "C66"};      // tetragonal high
+   if (n >= 75  && n <= 88)  return {"C11", "C12", "C13", "C16", "C33", "C44", "C66"}; // tetragonal low
+   if (n >= 16  && n <= 74)  return {"C11", "C12", "C13", "C22", "C23", "C33",
+                                      "C44", "C55", "C66"};                          // orthorhombic
+   if (n >= 3   && n <= 15)  return {"C11", "C12", "C13", "C15", "C22", "C23", "C25",
+                                      "C33", "C35", "C44", "C46", "C55", "C66"};      // monoclinic
+   // triclinic (1-2): all 21
+   return {"C11","C12","C13","C14","C15","C16","C22","C23","C24","C25","C26",
+           "C33","C34","C35","C36","C44","C45","C46","C55","C56","C66"};
+}
+
+static std::string crystal_system_from_space_group_number(int space_group_number)
+{
+   const int n = space_group_number;
+   if (n >= 1   && n <= 2)   return "triclinic";
+   if (n >= 3   && n <= 15)  return "monoclinic";
+   if (n >= 16  && n <= 74)  return "orthorhombic";
+   if (n >= 75  && n <= 142) return "tetragonal";
+   if (n >= 143 && n <= 167) return "trigonal";
+   if (n >= 168 && n <= 194) return "hexagonal";
+   if (n >= 195 && n <= 230) return "cubic";
+   return "unknown";
+}
+
+
+
+
+
+// Copy into driver_elastic_strain.cpp (as a static helper, in the anonymous namespace or file scope):
+static bool apply_strain_to_cell_and_coords(std::string& rtdbstring, const double eps[9])
+{
+   json j;
+   try { j = json::parse(rtdbstring); }
+   catch (const json::exception&) { return false; }
+
+   const std::string geomname =
+       (j.contains("geometry") && j["geometry"].is_string())
+           ? j["geometry"].get<std::string>()
+           : "geometry";
+
+   if (!j.contains("geometries") || !j["geometries"].is_object() ||
+       !j["geometries"].contains(geomname))
+      return false;
+
+   auto& geom = j["geometries"][geomname];
+
+   if (!geom.contains("unita") || !geom["unita"].is_array() || geom["unita"].size() != 9)
+      return false;
+
+   double A[9], Ap[9];
+   for (int i = 0; i < 9; ++i) A[i] = geom["unita"][i].get<double>();
+
+   for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j) {
+         Ap[3*i + j] = 0.0;
+         for (int k = 0; k < 3; ++k)
+            Ap[3*i + j] += A[3*i + k] * ((k == j ? 1.0 : 0.0) + eps[3*k + j]);
+      }
+   for (int i = 0; i < 9; ++i) geom["unita"][i] = Ap[i];
+
+   // r -> r' = (I + eps) r   (for symmetric eps; for fixed-fractional use A (I+eps) A^{-1} r)
+   if (geom.contains("coords") && geom["coords"].is_array())
+   {
+      auto& coords = geom["coords"];
+      const int ncoord = coords.size();
+      for (int a = 0; a < ncoord; a += 3)
+      {
+         const double r[3] = {
+            coords[a+0].get<double>(),
+            coords[a+1].get<double>(),
+            coords[a+2].get<double>()
+         };
+         double rp[3] = {0.0, 0.0, 0.0};
+         for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+               rp[i] += ((i == j ? 1.0 : 0.0) + eps[3*i + j]) * r[j];
+         coords[a+0] = rp[0];
+         coords[a+1] = rp[1];
+         coords[a+2] = rp[2];
+      }
+   }
+
+   rtdbstring = j.dump();
+   return true;
+}
+
+
+/******************************************
+ *                                        *
+ *        driver_elastic_strain           *
+ *                                        *
+ ******************************************/
+int driver_elastic_strain(MPI_Comm comm_world0,
+                          std::string &rtdbstring,
+                          std::ostream &coutput,
+                          minimizer_function minimizer,
+                          double delta_epsilon,
+                          bool use_fd_stress,
+                          bool elastic_symmetry_on,
+                          bool full_9x9)
+{
+   if (minimizer == nullptr)
+   {
+      coutput << "driver_elastic_strain: null minimizer\n";
+      return 1;
+   }
+
+   Parallel myparallel(comm_world0);
+   const bool master = myparallel.is_master();
+   const bool oprint = master;
+   std::string tag = "@@";
+
+   // --- Construct Control2 + Ion (for the symmetry) ---
+   Control2 control(myparallel.np(), rtdbstring);
+   Ion myion(rtdbstring, control);
+
+   // --- Parse the RTDB ---
+   json rtdbjson = json::parse(rtdbstring);
+   const std::string geomname =
+       (rtdbjson.contains("geometry") && rtdbjson["geometry"].is_string())
+           ? rtdbjson["geometry"].get<std::string>()
+           : "geometry";
+
+   if (!rtdbjson.contains("geometries") ||
+       !rtdbjson["geometries"].is_object() ||
+       !rtdbjson["geometries"].contains(geomname))
+   {
+      coutput << tag << " driver_elastic_strain: geometry not found\n";
+      return 1;
+   }
+
+   const json& geom = rtdbjson["geometries"][geomname];
+   if (!geom.contains("unita") || !geom["unita"].is_array() || geom["unita"].size() != 9)
+   {
+      coutput << tag << " driver_elastic_strain: invalid unita\n";
+      return 1;
+   }
+
+
+   double unita[9];
+   for (int i = 0; i < 9; ++i) unita[i] = geom["unita"][i].get<double>();
+
+   // --- det / volume ---
+   auto det3x3 = [](const double A[9]) {
+       return A[0]*(A[4]*A[8] - A[5]*A[7])
+            - A[3]*(A[1]*A[8] - A[2]*A[7])
+            + A[6]*(A[1]*A[5] - A[2]*A[4]);
+   };
+   const double V_bohr3 = std::abs(det3x3(unita));
+
+   // --- Read the symmetry ops (for the later symmetrization) ---
+   std::vector<std::array<double, 9>> rotations_frac;
+   if (rtdbjson.contains("effective_symmetry") &&
+       rtdbjson["effective_symmetry"].contains("ops") &&
+       rtdbjson["effective_symmetry"]["ops"].is_array())
+   {
+      for (const auto& op : rtdbjson["effective_symmetry"]["ops"])
+      {
+         std::array<double, 9> R{};
+         for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+               R[3*i + j] = op["R"][i][j].get<double>();
+         rotations_frac.push_back(R);
+      }
+   }
+
+   // --- The strain components ---
+   // 9x9: all (i,j) in {0,1,2}x{0,1,2}  — 9 components (including antisymmetric)
+   // 6x6: the 6 symmetric: (0,0),(1,1),(2,2),(1,2),(0,2),(0,1)
+   std::vector<std::pair<int,int>> strain_components;
+   if (full_9x9)
+   {
+      for (int i = 0; i < 3; ++i)
+         for (int j = 0; j < 3; ++j)
+            strain_components.push_back({i, j});
+   }
+   else
+   {
+      strain_components.push_back({0, 0});
+      strain_components.push_back({1, 1});
+      strain_components.push_back({2, 2});
+      strain_components.push_back({1, 2});   // yz
+      strain_components.push_back({0, 2});   // xz
+      strain_components.push_back({0, 1});   // xy
+   }
+   const int n_strain = static_cast<int>(strain_components.size());
+
+   // --- The second-derivative tensor H_ijkl (9x9x9x9 for 9x9, 3x3x3x3 for 6x6) ---
+   // Use a flat 81-element array: H[3*i + j][3*k + l] -> H_flat[(3*i+j)*9 + (3*k+l)]
+   std::array<double, 81> H{};
+   H.fill(0.0);
+
+   // --- FD over the strain components ---
+   for (int is = 0; is < n_strain; ++is)
+   {
+      const int si = strain_components[is].first;
+      const int sj = strain_components[is].second;
+
+      // Build the +δ and -δ strain matrices
+      double eps_plus[9]  = {0.0};
+      double eps_minus[9] = {0.0};
+
+      eps_plus [3*si + sj] = +delta_epsilon;
+      eps_minus[3*si + sj] = -delta_epsilon;
+
+      // For the 6x6, the off-diagonal strain is symmetric: eps[i,j] = eps[j,i] = ±δ
+      if (!full_9x9 && si != sj)
+      {
+         eps_plus [3*sj + si] = +delta_epsilon;
+         eps_minus[3*sj + si] = -delta_epsilon;
+      }
+
+      // Apply the strain to the cell + coords (h' = h(I+eps), fixed fractional coords)
+      std::string plus_rtdb  = rtdbstring;
+      std::string minus_rtdb = rtdbstring;
+
+      if (!apply_strain_to_cell_and_coords(plus_rtdb, eps_plus) ||
+          !apply_strain_to_cell_and_coords(minus_rtdb, eps_minus))
+      {
+         coutput << tag << " driver_elastic_strain: failed to apply strain\n";
+         return 1;
+      }
+
+      // Evaluate the stress (lattice gradient F_im = dE/da_im) at +δ and -δ
+      json rp, rm;
+      if (use_fd_stress)
+      {
+         if (driver_stress_fd(comm_world0, plus_rtdb, coutput, minimizer) != 0 ||
+             driver_stress_fd(comm_world0, minus_rtdb, coutput, minimizer) != 0)
+         {
+            coutput << tag << " driver_elastic_strain: FD stress failed\n";
+            return 1;
+         }
+         rp = json::parse(plus_rtdb);
+         rm = json::parse(minus_rtdb);
+      }
+      else
+      {
+         rp = compute_egs_values(3, comm_world0, minimizer, plus_rtdb, coutput);
+         rm = compute_egs_values(3, comm_world0, minimizer, minus_rtdb, coutput);
+      }
+
+      // Read the stress (the lattice gradient, in the dE/da convention)
+      std::array<double, 9> F_plus{}, F_minus{};
+      if (rp.contains("stress") && rp["stress"].is_array())
+         for (int i = 0; i < 9; ++i) F_plus[i] = rp["stress"][i].get<double>();
+      if (rm.contains("stress") && rm["stress"].is_array())
+         for (int i = 0; i < 9; ++i) F_minus[i] = rm["stress"][i].get<double>();
+
+      // Convert F_im -> G_ij = Σ_m a_jm F_im  (F @ lattice.T)
+      double G_plus[9], G_minus[9];
+      for (int i = 0; i < 3; ++i)
+         for (int j = 0; j < 3; ++j)
+         {
+            double sp = 0.0, sm = 0.0;
+            for (int m = 0; m < 3; ++m)
+            {
+               sp += F_plus [3*i + m] * unita[3*j + m];
+               sm += F_minus[3*i + m] * unita[3*j + m];
+            }
+            G_plus [3*i + j] = sp;
+            G_minus[3*i + j] = sm;
+         }
+
+      // The second derivative H[(si,sj),(sk,sl)] = (G_plus - G_minus) / (2 δ)
+      for (int sk = 0; sk < 3; ++sk)
+         for (int sl = 0; sl < 3; ++sl)
+         {
+            const int row = 3*si + sj;
+            const int col = 3*sk + sl;
+            H[row*9 + col] = (G_plus[3*sk + sl] - G_minus[3*sk + sl]) / (2.0 * delta_epsilon);
+         }
+   }
+
+   // --- C_ijkl = H / V (Hartree/bohr^3) -> GPa ---
+   constexpr double HARTREE_PER_BOHR3_TO_GPA = 29421.0156965221;
+   std::array<double, 81> C_au{};
+   for (int i = 0; i < 81; ++i) C_au[i] = H[i] / V_bohr3;
+
+   double C_GPa[81];   // the elastic tensor in GPa (the 9x9 — 81 components)
+   for (int idx = 0; idx < 81; ++idx)
+      C_GPa[idx] = H[idx] / V_bohr3 * HARTREE_PER_BOHR3_TO_GPA;
+
+   // --- Enforce intrinsic symmetries (minor + major) ---
+   // For the 9x9: the minor symmetries H[i,j,k,l] = H[j,i,k,l] = H[i,j,l,k]
+   // and the major H[i,j,k,l] = H[k,l,i,j] — the 8-fold average.
+   // For the 6x6: the same, applied to the 6 symmetric components.
+   // (The antisymmetric block for the 9x9 should be ~0 by the FD — not enforced.)
+
+   // --- Enforce the intrinsic symmetries (the 8-fold minor/major) ---
+   myion.enforce_elastic_tensor_symmetries(C_GPa);
+
+   // --- The space-group symmetrization (the rank-4) ---
+   if (elastic_symmetry_on && myion.has_symmetry())
+   {
+      myion.symmetrize_by_spg(C_GPa);
+   }
+
+   // ... the symmetrization / the Voigt / the moduli / the .dat / the RTDB write ...
+   // Build the 6x6 Voigt (the symmetric strain components)
+   // The Voigt mapping: xx=0, yy=1, zz=2, yz=3, xz=4, xy=5
+   const int voigt_map[6][2] = { {0,0}, {1,1}, {2,2}, {1,2}, {0,2}, {0,1} };
+   double C_voigt[36] = {0.0};
+   for (int I=0; I<6; ++I) 
+   {
+      const int i = voigt_map[I][0], j = voigt_map[I][1];
+      for (int J=0; J<6; ++J) 
+      {
+         const int k = voigt_map[J][0], l = voigt_map[J][1];
+         C_voigt[6*I + J] = C_GPa[ (3*i + j)*9 + (3*k + l) ];   // the 9x9 or the 3x3x3x3
+      }
+   }
+
+   // After the C_voigt is built:
+   // --- The .dat write ---
+   std::string mineral_prefix = "elastic";
+   if (rtdbjson.contains("dbname") && rtdbjson["dbname"].is_string())
+      mineral_prefix = rtdbjson["dbname"].get<std::string>();
+
+   std::string sg_name = myion.symmetry_group_name();
+   int sg_number = -1;
+   if (rtdbjson.contains("effective_symmetry") &&
+       rtdbjson["effective_symmetry"].contains("ita_number"))
+      sg_number = rtdbjson["effective_symmetry"]["ita_number"].get<int>();
+
+   std::vector<std::string> labels = independent_cij_labels(sg_number);
+
+   std::ofstream dat(mineral_prefix + "_elastic_constants_GPa.dat");
+   if (dat.is_open())
+   {
+      dat << "# mineral = " << mineral_prefix << "\n";
+      dat << "# units = GPa\n";
+      dat << "# space_group = " << sg_name << "\n";
+      dat << "# space_group_number = " << sg_number << "\n";
+      dat << "# crystal_system = " << crystal_system_from_space_group_number(sg_number) << "\n";
+      dat << "#";
+      for (const auto& label : labels)
+         dat << " " << label;
+      dat << "\n";
+      // The VALUES: the C_voigt[6*I + J] for each label
+      auto value_from_label = [&](const std::string& label) -> double {
+         const int I = label[1] - '1';   // "C11" -> I=0, J=0
+         const int J = label[2] - '1';
+         return C_voigt[6*I + J];
+      };
+      for (size_t idx = 0; idx < labels.size(); ++idx) {
+         dat << (idx == 0 ? "" : " ")
+             << std::fixed << std::setprecision(8)
+             << value_from_label(labels[idx]);
+      }
+      dat << "\n";
+      dat.close();
+      if (oprint)
+         coutput << tag << " Saved elastic constants: " << mineral_prefix
+                 << "_elastic_constants_GPa.dat\n";
+   }
+
+   // --- Write the results to the RTDB ---
+   rtdbjson["elastic"]["C_9x9_GPa"] = std::vector<double>(C_GPa, C_GPa + 81);
+   rtdbjson["elastic"]["C_6x6_GPa"] = std::vector<double>(C_voigt, C_voigt + 36);
+   rtdbjson["elastic"]["delta_epsilon"] = delta_epsilon;
+   rtdbjson["elastic"]["full_9x9"] = full_9x9;
+   rtdbstring = rtdbjson.dump();
+
+   // --- Print the summary ---
+
+   // --- The VRH moduli ---
+   VRHModuli moduli = calculate_vrh_moduli(C_voigt);
+
+   // --- Print the moduli ---
+   if (oprint)
+   {
+      coutput << tag << "==============================================\n"
+              << tag << " ELASTIC MODULI (Voigt-Reuss-Hill)\n"
+              << tag << "==============================================\n"
+              << tag << " Bulk modulus (Voigt)   Bv = " << moduli.Bv << " GPa\n"
+              << tag << " Bulk modulus (Reuss)   Br = " << moduli.Br << " GPa\n"
+              << tag << " Bulk modulus (VRH)      B = " << moduli.B << " GPa\n"
+              << tag << " Shear modulus (Voigt)  Gv = " << moduli.Gv << " GPa\n"
+              << tag << " Shear modulus (Reuss)  Gr = " << moduli.Gr << " GPa\n"
+              << tag << " Shear modulus (VRH)     G = " << moduli.G << " GPa\n"
+              << tag << " Young's modulus         E = " << moduli.E << " GPa\n"
+              << tag << " Poisson's ratio        nu = " << moduli.nu << "\n"
+              << tag << " Pugh ratio (B/G)          = " << moduli.pugh_ratio << "\n"
+              << tag << " Universal anisotropy A_U  = " << moduli.A_U << "\n";
+   }
+   if (oprint)
+   {
+      coutput << tag << "==============================================\n"
+              << tag << " ELASTIC STRAIN\n"
+              << tag << "==============================================\n"
+              << tag << " delta_epsilon = " << delta_epsilon << "\n"
+              << tag << " use_fd_stress = " << use_fd_stress << "\n"
+              << tag << " full_9x9 = " << full_9x9 << "\n";
+      // ... the 6x6 Voigt, the VRH moduli, etc.
+   }
+   // --- Print the 6x6 Voigt matrix ---
+   if (oprint)
+   {
+      coutput << tag << "--- Elastic Constants (6x6 Voigt, GPa) ---\n";
+      for (int I = 0; I < 6; ++I)
+      {
+         coutput << tag << " ";
+         for (int J = 0; J < 6; ++J)
+            coutput << std::setw(12) << std::fixed << std::setprecision(3)
+                    << C_voigt[6*I + J] << " ";
+         coutput << "\n";
+      }
+   }
+
+   return 0;
+}
+
+
+}

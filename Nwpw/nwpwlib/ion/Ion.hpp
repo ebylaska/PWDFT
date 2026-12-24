@@ -597,6 +597,8 @@ public:
    void symmetrize_ion_array(double* r_array);
    void symmetrize_rion1();
    void symmetrize_rion2();
+   void symmetrize_by_spg(double *C_tensor);
+   void enforce_elastic_tensor_symmetries(double *C_tensor);
 
    void print_symmetry_atom_map(std::ostream &out) const;
 

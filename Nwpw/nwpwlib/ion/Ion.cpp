@@ -3511,6 +3511,444 @@ void Ion::symmetrize_rion2()
     symmetrize_ion_array(rion2);
 }
 
+/*******************************************
+ *                                         *
+ *      Ion::symmetrize_by_spg             *
+ *                                         *
+ *******************************************/
+/**
+ * @brief Project a fourth-rank elastic stiffness tensor onto the
+ *        space-group symmetry of the crystal.
+ *
+ * This routine symmetrizes a Cartesian elastic tensor by averaging it
+ * over the unique Cartesian rotations associated with the active
+ * symmetry operations of the space group:
+ *
+ * @f[
+ *    C^{\mathrm{sym}}_{ijkl}
+ *       = \frac{1}{N} \sum_{g} Q_g C Q_g^{\,T} Q_g^{\,T} Q_g^{\,T}
+ * @f]
+ *
+ * More explicitly, for each Cartesian rotation @f$Q_g@f$:
+ *
+ * @f[
+ *    (Q_g C Q_g^{\,T} Q_g^{\,T} Q_g^{\,T})_{ijkl}
+ *      = \sum_{p,q,r,s} Q_{g,ip} Q_{g,jq} Q_{g,kr} Q_{g,ls}\,
+ *                       C_{pqrs}
+ * @f]
+ *
+ * where:
+ *
+ *   - @f$C@f$               is the input fourth-rank Cartesian elastic
+ *                           tensor,
+ *   - @f$Q_g@f$             is the Cartesian rotation associated with
+ *                           space-group operation @f$g@f$,
+ *   - @f$N@f$               is the number of **unique** rotational
+ *                           matrices (translations are ignored — they
+ *                           do not affect a homogeneous rank-4 tensor),
+ *   - @f$C^{\mathrm{sym}}@f$ is the symmetry-projected elastic tensor.
+ *
+ * For crystalline systems, the symmetry operators stored in
+ * @c mysymmetry operate in fractional coordinates. Their rotations are
+ * transformed to Cartesian coordinates using the lattice matrix:
+ *
+ * @f[
+ *    Q_g = A\, R_g\, A^{-1}
+ * @f]
+ *
+ * where @f$A@f$ is the lattice matrix (stored in @c sym_unita, in the
+ * column-major convention @f$A[i+3j] = A(i,j)@f$) and @f$R_g@f$ is the
+ * fractional-coordinate rotation matrix of operation @f$g@f$. The
+ * translation part of each space-group operation is ignored because a
+ * homogeneous deformation does not depend on it.
+ *
+ * For molecular systems, the stored rotation matrices are assumed to be
+ * Cartesian rotations and are used directly (the lattice transformation
+ * @f$Q = A R A^{-1}@f$ is bypassed).
+ *
+ * **Crystal-system consequences.** For a cubic space group such as
+ * @c Fd-3m, the projection forces the elastic tensor to satisfy the
+ * cubic relations (in Voigt notation):
+ *
+ * @f[
+ *    C_{11} = C_{22} = C_{33}, \qquad
+ *    C_{12} = C_{13} = C_{23}, \qquad
+ *    C_{44} = C_{55} = C_{66}
+ * @f]
+ *
+ * and zeroes the remaining components. More generally, the projection
+ * enforces the elastic-tensor form required by the crystal system:
+ * tetragonal, trigonal, hexagonal, orthorhombic, monoclinic, or
+ * triclinic.
+ *
+ * **Operation ordering.** The projection is applied to a tensor that has
+ * already been pre-symmetrized by @c enforce_elastic_tensor_symmetries
+ * (the eight minor/major index symmetries). Because the space-group
+ * rotations preserve the intrinsic symmetries, the two operations
+ * commute; but applying the intrinsic symmetries first is the
+ * recommended order so that the averaging is performed on a tensor whose
+ * index symmetry is already clean.
+ *
+ * **Storage layout.** @p C_tensor is a flat 81-element array with the
+ * @f$(i,j)@f$ pair as the row index and the @f$(k,l)@f$ pair as the
+ * column index, i.e. the 9x9 contraction of the fourth-rank tensor:
+ *
+ *     C_tensor[(3*i + j)*9 + (3*k + l)]  ==  C_{ijkl}
+ *
+ * with @f$i,j,k,l \in \{0,1,2\}@f$. The 3x3 Cartesian component index is
+ * encoded as @f$3i+j@f$ (row-major within each pair), so the full
+ * 81-element array is laid out as a 9x9 matrix in row-major order. This
+ * is the same layout used by @c Ion::enforce_elastic_tensor_symmetries
+ * and by @c driver_elastic_strain.
+ *
+ * **No-op conditions.** The routine returns immediately without
+ * touching @p C_tensor in either of the following cases:
+ *
+ *   - @p C_tensor is a null pointer,
+ *   - @c symmetry_nops() <= 1 (the identity is the only symmetry
+ *     operation — there is nothing to project against).
+ *
+ * @param[in,out] C_tensor
+ *     Pointer to the 81-element elastic tensor in the 9x9 layout
+ *     described above. On entry it holds the input tensor; on exit it
+ *     holds the symmetry-projected tensor. The modification is
+ *     **in place**.
+ *
+ * @pre
+ *     @p C_tensor points to an array of at least 81 doubles.
+ *
+ * @pre
+ *     For crystalline systems, @c sym_unita must point to a valid
+ *     nonsingular 3x3 lattice matrix. If the lattice is singular, the
+ *     caller should expect either an exception (if the underlying
+ *     inversion throws) or an unmodified tensor (depending on the
+ *     implementation of the inverse helper).
+ *
+ * @note
+ *     Symmetry operations with identical rotational parts but different
+ *     fractional translations are counted only once (the rotations are
+ *     deduplicated to within a tolerance of @f$10^{-12}@f$). This is
+ *     important for centered space groups (such as @c Fd-3m with four
+ *     centering translations), where centering translations would
+ *     otherwise cause the same Cartesian rotation to be over-weighted.
+ *
+ * @note
+ *     This routine performs the **space-group** projection only. The
+ *     intrinsic minor and major symmetries of the elastic tensor must
+ *     be enforced separately by @c Ion::enforce_elastic_tensor_symmetries.
+ *     While the operations commute, applying the intrinsic symmetries
+ *     first is the recommended convention.
+ *
+ * @note
+ *     The routine changes only the tensor representation. It does not
+ *     change the sign convention, units, or any other state in the
+ *     @c Ion object.
+ *
+ * @note
+ *     The projection does **not** verify the physical admissibility of
+ *     the resulting tensor (positive definiteness, Born stability
+ *     criteria). It is purely a symmetry projection.
+ *
+ * @note
+ *     The tensor layout (9x9 row-major, @f$(i,j)@f$ as row and
+ *     @f$(k,l)@f$ as column) is the same layout used by
+ *     @c Ion::enforce_elastic_tensor_symmetries and by
+ *     @c driver_elastic_strain. If the layout is ever changed, all
+ *     three must be updated together.
+ *
+ * @see Ion::enforce_elastic_tensor_symmetries
+ * @see Ion::symmetrize_stress
+ * @see driver_elastic_strain
+ */
+void Ion::symmetrize_by_spg(double *C_tensor)
+{
+   if (!C_tensor) return;
+   if (symmetry_nops() <= 1) return;   // no symmetry
+
+   // Build unique Cartesian rotations Q = A R A^{-1} (for crystals)
+   // — same logic as symmetrize_stress, but for each Q, apply rank-4 rotation:
+   //   C' = Q C Q^T Q^T Q^T
+   //   i.e., C'[i,j,k,l] = Σ Q[i,p] Q[j,q] Q[k,r] Q[l,s] C[p,q,r,s]
+
+   // ... the matmul / invert helpers (same as symmetrize_stress)
+   // Column-major 3x3 matrix multiplication:
+   // Multiplication: C = A * B
+   auto matmul = [](const double A[9], const double B[9], double C[9])
+   {
+      for (int j=0; j<3; ++j)
+      {
+         for (int i=0; i<3; ++i)
+         {
+            C[i+3*j] = 0.0;
+            for (int k=0; k<3; ++k)
+            {
+               C[i+3*j] += A[i+3*k] * B[k+3*j];
+            }
+         }
+      }
+   };
+
+
+   //Determinant: det = |A|
+   auto determinant = [](const double A[9])
+   {
+        return
+            A[0] * (A[4] * A[8] - A[5] * A[7])
+          - A[3] * (A[1] * A[8] - A[2] * A[7])
+          + A[6] * (A[1] * A[5] - A[2] * A[4]);
+   };
+
+   //Inverse:  A-1
+   auto invert = [&](const double A[9], double Ainv[9])
+   {
+      const double det = determinant(A);
+
+      if (std::abs(det) < 1.0e-14)
+      {
+         throw std::runtime_error("Ion::symmetrize_by_spg: singular lattice");
+      }
+
+      const double invdet = 1.0 / det;
+
+      // Column-major inverse
+      Ainv[0] =  (A[4] * A[8] - A[7] * A[5]) * invdet;
+      Ainv[1] =  (A[7] * A[2] - A[1] * A[8]) * invdet;
+      Ainv[2] =  (A[1] * A[5] - A[4] * A[2]) * invdet;
+
+      Ainv[3] =  (A[6] * A[5] - A[3] * A[8]) * invdet;
+      Ainv[4] =  (A[0] * A[8] - A[6] * A[2]) * invdet;
+      Ainv[5] =  (A[3] * A[2] - A[0] * A[5]) * invdet;
+
+      Ainv[6] =  (A[3] * A[7] - A[6] * A[4]) * invdet;
+      Ainv[7] =  (A[6] * A[1] - A[0] * A[7]) * invdet;
+      Ainv[8] =  (A[0] * A[4] - A[3] * A[1]) * invdet;
+   };
+                                                                                                                                                                                  
+
+   // ... the Q_g construction (same as symmetrize_stress)
+   // --- The lattice inverse (for crystals) ---
+   double Ainv[9] = {0.0};
+   if (is_crystal)
+   {
+      if (!sym_unita)
+         return;   // no lattice — leave the tensor unmodified
+      invert(sym_unita, Ainv);
+   }
+
+   // --- Build the unique Cartesian rotations Q_g = A R_g A^{-1} ---
+   std::vector<std::array<double, 9>> unique_rotations;
+
+   auto same_rotation = [](const std::array<double, 9>& X, const std::array<double, 9>& Y)
+   {
+      constexpr double tol = 1.0e-12;
+      for (int i=0; i<9; ++i)
+         if (std::abs(X[i] - Y[i]) > tol) return false;
+      return true;
+   };
+
+   for (const auto& op : mysymmetry.operators())
+   {
+      // Fractional rotation R (from the symmetry operation)
+      double R[9] = {0.0};
+      for (int i=0; i<3; ++i)
+         for (int j=0; j<3; ++j)
+            R[i+3*j] = op.R[i][j];
+
+      // Q = A R A^{-1} (crystal) or Q = R (molecule)
+      double Q[9] = {0.0};
+      if (is_crystal)
+      {
+         double AR[9] = {0.0};
+         matmul(sym_unita, R, AR);
+         matmul(AR, Ainv, Q);
+      }
+      else
+      {
+         std::copy(R, R + 9, Q);
+      }
+
+      std::array<double, 9> Qarray{};
+      for (int i=0; i<9; ++i) Qarray[i] = Q[i];
+
+      // Deduplicate: keep only the first occurrence of each unique rotation
+      const auto existing = std::find_if(
+          unique_rotations.begin(), unique_rotations.end(),
+          [&](const auto& old) { return same_rotation(Qarray, old); });
+
+      if (existing == unique_rotations.end())
+         unique_rotations.push_back(Qarray);
+   }
+
+   if (unique_rotations.empty())
+      return;   // no unique rotations — leave the tensor unmodified
+
+   // The 9x9 layout: C[(3*i+j)*9 + (3*k+l)]
+   // Average over the unique Q's:
+   double C_sum[81] = {0.0};
+   for (const auto& Q : unique_rotations)
+   {
+      double C_rot[81] = {0.0};
+      for (int i=0; i<3; ++i)
+      for (int j=0; j<3; ++j)
+      for (int k=0; k<3; ++k)
+      for (int l=0; l<3; ++l)
+      {
+         double val = 0.0;
+         for (int p=0; p<3; ++p)
+         for (int q=0; q<3; ++q)
+         for (int r=0; r<3; ++r)
+         for (int s=0; s<3; ++s)
+            val += Q[3*i+p] * Q[3*j+q] * Q[3*k+r] * Q[3*l+s]
+                 * C_tensor[ (3*p+q)*9 + (3*r+s) ];
+         C_rot[ (3*i+j)*9 + (3*k+l) ] = val;
+      }
+      for (int idx=0; idx<81; ++idx) C_sum[idx] += C_rot[idx];
+   }
+   const double invN = 1.0 / unique_rotations.size();
+   for (int idx=0; idx<81; ++idx) C_tensor[idx] = invN * C_sum[idx];
+}
+
+/*******************************************
+ *                                         *
+ *  Ion::enforce_elastic_tensor_symmetries *
+ *                                         *
+ *******************************************/
+/**
+ * @brief Enforce the intrinsic minor and major symmetries of a
+ *        fourth-rank elastic tensor.
+ *
+ * A physically admissible elastic stiffness tensor @f$C_{ijkl}@f$ must
+ * satisfy two sets of index symmetries that follow from the definition
+ * of the elastic energy as a second derivative of the total energy with
+ * respect to the symmetric strain:
+ *
+ *   - **Minor symmetries** (from the symmetry of the strain tensor
+ *     @f$\varepsilon_{ij} = \varepsilon_{ji}@f$):
+ *     @f[
+ *        C_{ijkl} = C_{jikl} = C_{ijlk} = C_{jilk}
+ *     @f]
+ *     The first two index slots may be exchanged, and independently the
+ *     last two index slots may be exchanged.
+ *
+ *   - **Major symmetry** (from the symmetry of the Hessian, i.e.
+ *     @f$\partial^2 E / \partial\varepsilon_{ij}\partial\varepsilon_{kl}
+ *        = \partial^2 E / \partial\varepsilon_{kl}\partial\varepsilon_{ij}@f$):
+ *     @f[
+ *        C_{ijkl} = C_{klij}
+ *     @f]
+ *     The pair @f$(i,j)@f$ may be exchanged with the pair @f$(k,l)@f$.
+ *
+ * Together these generate a group of **eight** index permutations:
+ *
+ *     (i,j,k,l), (j,i,k,l), (i,j,l,k), (j,i,l,k),
+ *     (k,l,i,j), (l,k,i,j), (k,l,j,i), (l,k,j,i)
+ *
+ * This routine replaces each component of @p C_tensor by the arithmetic
+ * mean of its eight symmetry-equivalent components:
+ *
+ * @f[
+ *    C^{\mathrm{sym}}_{ijkl}
+ *       = \frac{1}{8}\Big(
+ *            C_{ijkl} + C_{jikl} + C_{ijlk} + C_{jilk}
+ *          + C_{klij} + C_{lkij} + C_{klji} + C_{lkji}
+ *         \Big)
+ * @f]
+ *
+ * The operation is **idempotent**: applying it twice produces the same
+ * result. It is also **linear** and **symmetry-preserving**: any tensor
+ * that already satisfies the eight symmetries is returned unchanged
+ * (up to roundoff).
+ *
+ * **Typical use.** The tensor passed in is usually the raw finite-
+ * difference result @f$C_{ijkl} = H_{ijkl}/V@f$ (see
+ * @c driver_elastic_strain), which carries small violations of the
+ * index symmetries from the finite-difference truncation error and
+ * from the numerical tolerance of the stress evaluation. This routine
+ * removes those violations before the space-group projection
+ * (@c symmetrize_by_spg) is applied and before the Voigt 6x6 matrix
+ * is constructed.
+ *
+ * **Storage layout.** @p C_tensor is a flat 81-element array with the
+ * @f$(i,j)@f$ pair as the row index and the @f$(k,l)@f$ pair as the
+ * column index, i.e. the 9x9 contraction of the fourth-rank tensor:
+ *
+ *     C_tensor[(3*i + j)*9 + (3*k + l)]  ==  C_{ijkl}
+ *
+ * with @f$i,j,k,l \in \{0,1,2\}@f$. The 3x3 Cartesian component index
+ * is encoded as @f$3i+j@f$ (row-major within each pair), so the full
+ * 81-element array is laid out as a 9x9 matrix in row-major order.
+ * The Voigt-reduced 6x6 matrix is extracted later by the caller using
+ * the standard Voigt map @f$(xx,yy,zz,yz,xz,xy) \leftrightarrow (0,1,2,3,4,5)@f$.
+ *
+ * @param[in,out] C_tensor
+ *     Pointer to the 81-element elastic tensor in the 9x9 layout
+ *     described above. On entry it holds the raw tensor; on exit it
+ *     holds the symmetrized tensor. The modification is **in place**.
+ *     A null pointer is ignored (the routine returns immediately
+ *     without touching memory).
+ *
+ * @pre
+ *     @p C_tensor points to an array of at least 81 doubles.
+ *
+ * @note
+ *     The caller must apply this routine **before** @c symmetrize_by_spg
+ *     if the space-group projection is to be used. The two operations
+ *     commute mathematically (the space-group rotations preserve the
+ *     minor and major symmetries), but applying the intrinsic symmetries
+ *     first ensures that any subsequent averaging is performed on a
+ *     tensor whose index symmetry is already clean.
+ *
+ * @note
+ *     This routine does **not** perform the space-group projection.
+ *     It only enforces the symmetries that every elastic tensor must
+ *     satisfy regardless of crystal system. The additional point-group
+ *     or space-group symmetries (e.g. the cubic relation
+ *     @f$C_{11} = C_{22} = C_{33}@f$ for an Fd-3m crystal) are imposed
+ *     by @c Ion::symmetrize_by_spg.
+ *
+ * @note
+ *     This routine does **not** verify the physical admissibility of the
+ *     resulting tensor (e.g. positive definiteness, Born stability
+ *     criteria). It is purely a symmetry projection.
+ *
+ * @note
+ *     The tensor layout (9x9 row-major, @f$(i,j)@f$ as row and
+ *     @f$(k,l)@f$ as column) is the same layout used by
+ *     @c Ion::symmetrize_by_spg and by @c driver_elastic_strain. If the
+ *     layout is ever changed, both routines must be updated together.
+ *
+ * @see Ion::symmetrize_by_spg
+ * @see driver_elastic_strain
+ */
+void Ion::enforce_elastic_tensor_symmetries(double *C_tensor)
+{
+   if (!C_tensor) return;
+
+   // The C_tensor is the 81-element C_ijkl (3x3x3x3 or 9x9 — pick one layout)
+   // Apply the 8-fold average:
+   // C_ijkl = C_jikl = C_ijlk = C_klij
+   double C_out[81];
+   for (int i=0; i<3; ++i)
+   for (int j=0; j<3; ++j)
+   for (int k=0; k<3; ++k)
+   for (int l=0; l<3; ++l)
+   {
+      // The 8 permutations
+      C_out[ (3*i+j)*9 + (3*k+l) ] = 0.125 * (
+           C_tensor[ (3*i+j)*9 + (3*k+l) ]
+         + C_tensor[ (3*j+i)*9 + (3*k+l) ]
+         + C_tensor[ (3*i+j)*9 + (3*l+k) ]
+         + C_tensor[ (3*j+i)*9 + (3*l+k) ]
+         + C_tensor[ (3*k+l)*9 + (3*i+j) ]
+         + C_tensor[ (3*l+k)*9 + (3*i+j) ]
+         + C_tensor[ (3*k+l)*9 + (3*j+i) ]
+         + C_tensor[ (3*l+k)*9 + (3*j+i) ]
+      );
+   }
+   for (int idx=0; idx<81; ++idx) C_tensor[idx] = C_out[idx];
+}
+
+
 
 
 /*******************************************

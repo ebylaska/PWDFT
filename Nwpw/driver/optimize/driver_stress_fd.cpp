@@ -304,6 +304,13 @@ int driver_stress_fd(MPI_Comm comm_world0,
    Control2 control(myparallel.np(), rtdbstring);
    Ion myion(rtdbstring, control);
 
+   // FD perturbations — quiet by default
+   std::ostringstream quiet;
+   const bool verbose_fd = false;   // or a control flag
+   //const bool verbose_fd = true;   // or a control flag
+   std::ostream& fd_out = verbose_fd ? coutput : quiet;
+
+
    // --- Parse the RTDB ---
    json rtdbjson = json::parse(rtdbstring);
    const std::string geomname =
@@ -333,7 +340,7 @@ int driver_stress_fd(MPI_Comm comm_world0,
    const double omega = std::abs(det3x3(unita));
 
    // --- Evaluate the current energy + analytic stress (as reference) ---
-   json analytic_result = compute_egs_values(3, comm_world0, minimizer, rtdbstring, coutput);
+   json analytic_result = compute_egs_values(3, comm_world0, minimizer, rtdbstring, fd_out);
    const double energy = analytic_result.at("energy").get<double>();
 
    double stress_analytic[9];
@@ -360,8 +367,8 @@ int driver_stress_fd(MPI_Comm comm_world0,
          return 1;
       }
 
-      json rp = compute_egs_values(-1, comm_world0, minimizer, plus_rtdb,  coutput);
-      json rm = compute_egs_values(-1, comm_world0, minimizer, minus_rtdb, coutput);
+      json rp = compute_egs_values(-1, comm_world0, minimizer, plus_rtdb,  fd_out);
+      json rm = compute_egs_values(-1, comm_world0, minimizer, minus_rtdb, fd_out);
 
       const double ep = rp.at("energy").get<double>();
       const double em = rm.at("energy").get<double>();
