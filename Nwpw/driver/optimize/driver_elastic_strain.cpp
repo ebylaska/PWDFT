@@ -485,6 +485,30 @@ int driver_elastic_strain(MPI_Comm comm_world0,
    rtdbstring = rtdbjson.dump();
 
    // --- Print the summary ---
+   if (oprint)
+   {
+      coutput << tag << "==============================================\n"
+              << tag << " ELASTIC STRAIN\n"
+              << tag << "==============================================\n"
+              << tag << " delta_epsilon = " << delta_epsilon << "\n"
+              << tag << " use_fd_stress = " << use_fd_stress << "\n"
+              << tag << " full_9x9 = " << full_9x9 << "\n";
+      // ... the 6x6 Voigt, the VRH moduli, etc.
+   }
+
+   // --- Print the 6x6 Voigt matrix ---
+   if (oprint)
+   {
+      coutput << tag << "--- Elastic Constants (6x6 Voigt, GPa) ---\n";
+      for (int I = 0; I < 6; ++I)
+      {
+         coutput << tag << " ";
+         for (int J = 0; J < 6; ++J)
+            coutput << std::setw(12) << std::fixed << std::setprecision(3)
+                    << C_voigt[6*I + J] << " ";
+         coutput << "\n";
+      }
+   }
 
    // --- The VRH moduli ---
    VRHModuli moduli = calculate_vrh_moduli(C_voigt);
@@ -505,29 +529,6 @@ int driver_elastic_strain(MPI_Comm comm_world0,
               << tag << " Poisson's ratio        nu = " << moduli.nu << "\n"
               << tag << " Pugh ratio (B/G)          = " << moduli.pugh_ratio << "\n"
               << tag << " Universal anisotropy A_U  = " << moduli.A_U << "\n";
-   }
-   if (oprint)
-   {
-      coutput << tag << "==============================================\n"
-              << tag << " ELASTIC STRAIN\n"
-              << tag << "==============================================\n"
-              << tag << " delta_epsilon = " << delta_epsilon << "\n"
-              << tag << " use_fd_stress = " << use_fd_stress << "\n"
-              << tag << " full_9x9 = " << full_9x9 << "\n";
-      // ... the 6x6 Voigt, the VRH moduli, etc.
-   }
-   // --- Print the 6x6 Voigt matrix ---
-   if (oprint)
-   {
-      coutput << tag << "--- Elastic Constants (6x6 Voigt, GPa) ---\n";
-      for (int I = 0; I < 6; ++I)
-      {
-         coutput << tag << " ";
-         for (int J = 0; J < 6; ++J)
-            coutput << std::setw(12) << std::fixed << std::setprecision(3)
-                    << C_voigt[6*I + J] << " ";
-         coutput << "\n";
-      }
    }
 
    return 0;
