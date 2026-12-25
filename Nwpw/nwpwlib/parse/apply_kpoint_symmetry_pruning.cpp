@@ -352,6 +352,21 @@ std::string apply_kpoint_symmetry_pruning(std::string rtdbstr)
 
    const int nk_original = ks.size();
    const auto& es = rtdb["effective_symmetry"];
+
+   // --- Check the kpoint-symmetry mode ---
+   std::string kpoint_symmetry = "auto";
+   if (bz.contains("kpoint-symmetry") && bz["kpoint-symmetry"].is_string())
+      kpoint_symmetry = bz["kpoint-symmetry"].get<std::string>();
+
+   if (kpoint_symmetry == "none")
+   {
+      // No symmetry reduction — keep the full k-point list
+      bz["num_kpoints_original"]  = nk_original;
+      bz["num_kpoints_effective"] = nk_original;   // the full grid
+      return rtdb.dump();
+   }
+
+   // --- The symmetry reduction (the current code) ---
    if (es["type"] == "space_group")
    {
       Symmetry sym(es["name"].get<std::string>());

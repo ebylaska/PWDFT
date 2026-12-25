@@ -999,7 +999,7 @@ int main(int argc, char *argv[]) {
    * 12  | pspw   | Compound     | RTDB-Driven Structural Relaxation (driver_optimizer)
    * 13  | pspw   | Compound     | Mechanical stress-strain elastic constants tensor matrix loop
    * 14  | pspw   | Compound     | Local Hessian-driven transition state locator (Sella)
-   * 15  | pspw   | Compound     | COVOS select CI energy
+   * 15  | pspw   | Compound     | Mechanical stress-strain elastic constants tensor matrix loop
    * 16  | pspw   | Compound     | Statistical configuration-averaged ensemble energy/gradient/stress
    * 17  | pspw   | Compound     | Disordered/Paramagnetic ensemble coordinate optimization
    * 18  | pspw   | Compound     | Disordered alloy/paramagnetic finite displacement ensemble phonon
@@ -1020,7 +1020,7 @@ int main(int argc, char *argv[]) {
    * 32  | band   | Compound     | RTDB-Driven Periodic Cell Relaxation (driver_optimizer)
    * 33  | band   | Compound     | Periodic cell mechanical stress-strain elastic constants loop
    * 34  | band   | Compound     | Periodic internal coordinate Hessian transition state locator (Sella)
-   * 35  | band   | Compound     | COVOS select CI energy
+   * 35  | band   | Compound     | Mechanical stress-strain elastic constants tensor matrix loop
    * 35  | band   | Compound     | Statistical configuration-averaged ensemble energy/gradient/stress
    * 36  | band   | Compound     | Periodic ensemble coordinate relaxation driver loop
    * 37  | band   | Compound     | Periodic ensemble finite displacement phonon matrix evaluator
@@ -1210,6 +1210,40 @@ int main(int argc, char *argv[]) {
         ierr += pwdft::driver_stress_fd(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::pspw_minimizer);
      }
 
+     if (task == 15)
+     {
+        if (oprint)
+           std::cout << std::endl
+                     << "Running pspw elastic strain - rtdbstr = "
+                     << rtdbstr << std::endl
+                     << std::endl;
+
+        // Parse the RTDB for the elastic-strain parameters
+        json rtdb_json = json::parse(rtdbstr);
+
+        double delta_epsilon = 1.0e-3;   // default
+        bool use_fd_stress = false;      // default
+        bool elastic_symmetry_on = true; // default
+        bool full_9x9 = true;            // default
+
+        if (rtdb_json.contains("driver") && rtdb_json["driver"].is_object())
+        {
+           const auto& drv = rtdb_json["driver"];
+           if (drv.contains("delta_epsilon") && drv["delta_epsilon"].is_number_float())
+              delta_epsilon = drv["delta_epsilon"].get<double>();
+           if (drv.contains("use_fd_stress") && drv["use_fd_stress"].is_boolean())
+              use_fd_stress = drv["use_fd_stress"].get<bool>();
+           if (drv.contains("elastic_symmetry_on") && drv["elastic_symmetry_on"].is_boolean())
+              elastic_symmetry_on = drv["elastic_symmetry_on"].get<bool>();
+           if (drv.contains("full_9x9") && drv["full_9x9"].is_boolean())
+              full_9x9 = drv["full_9x9"].get<bool>();
+        }
+
+        MPI_Barrier(MPI_COMM_WORLD);
+        ierr += pwdft::driver_elastic_strain(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::pspw_minimizer,
+                                             delta_epsilon, use_fd_stress, elastic_symmetry_on, full_9x9);
+     }
+
      /* pspw_compound_driver */
      /* 12-20: pspw elastic, Sella, and Ensemble matrix blocks */
      /* 12 - pspw elastic task */
@@ -1253,6 +1287,40 @@ int main(int argc, char *argv[]) {
                      << std::endl;
         MPI_Barrier(MPI_COMM_WORLD);
         ierr += pwdft::driver_stress_fd(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::band_minimizer);
+     }
+
+     if (task == 35)
+     {
+        if (oprint)
+           std::cout << std::endl
+                     << "Running band elastic strain - rtdbstr = "
+                     << rtdbstr << std::endl
+                     << std::endl;
+
+        // Parse the RTDB for the elastic-strain parameters
+        json rtdb_json = json::parse(rtdbstr);
+
+        double delta_epsilon = 1.0e-3;   // default
+        bool use_fd_stress = false;      // default
+        bool elastic_symmetry_on = true; // default
+        bool full_9x9 = true;            // default
+
+        if (rtdb_json.contains("driver") && rtdb_json["driver"].is_object())
+        {
+           const auto& drv = rtdb_json["driver"];
+           if (drv.contains("delta_epsilon") && drv["delta_epsilon"].is_number_float())
+              delta_epsilon = drv["delta_epsilon"].get<double>();
+           if (drv.contains("use_fd_stress") && drv["use_fd_stress"].is_boolean())
+              use_fd_stress = drv["use_fd_stress"].get<bool>();
+           if (drv.contains("elastic_symmetry_on") && drv["elastic_symmetry_on"].is_boolean())
+              elastic_symmetry_on = drv["elastic_symmetry_on"].get<bool>();
+           if (drv.contains("full_9x9") && drv["full_9x9"].is_boolean())
+              full_9x9 = drv["full_9x9"].get<bool>();
+        }
+
+        MPI_Barrier(MPI_COMM_WORLD);
+        ierr += pwdft::driver_elastic_strain(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::band_minimizer,
+                                             delta_epsilon, use_fd_stress, elastic_symmetry_on, full_9x9);
      }
 
      /* band_compound_driver */

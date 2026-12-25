@@ -2582,7 +2582,45 @@ static json parse_driver(json driverjson, int *curptr,
   while (endcount > 0) {
     line = mystring_lowercase(lines[cur]);
 
-    if (mystring_contains(line, "lattice_maxiter")) {
+    if (mystring_contains(line, "delta_epsilon")) {
+      ss = mystring_split0(line);
+      if (ss.size() == 2)
+        driverjson["delta_epsilon"] = std::stod(ss[1]);
+
+    } else if (mystring_contains(line, "use_fd_stress")) {
+      bool flag = true;
+      ss = mystring_split0(line);
+      if (ss.size() > 1) {
+        std::string val = ss[1];
+        std::transform(val.begin(), val.end(), val.begin(), ::tolower);
+        if (val == "0" || val == "false" || val == "no" || val == "off" || val == "noprint")
+          flag = false;
+      }
+      driverjson["use_fd_stress"] = flag;
+
+    } else if (mystring_contains(line, "elastic_symmetry_on")) {
+      bool flag = true;
+      ss = mystring_split0(line);
+      if (ss.size() > 1) {
+        std::string val = ss[1];
+        std::transform(val.begin(), val.end(), val.begin(), ::tolower);
+        if (val == "0" || val == "false" || val == "no" || val == "off" || val == "noprint")
+          flag = false;
+      }
+      driverjson["elastic_symmetry_on"] = flag;
+
+    } else if (mystring_contains(line, "full_9x9")) {
+      bool flag = true;
+      ss = mystring_split0(line);
+      if (ss.size() > 1) {
+        std::string val = ss[1];
+        std::transform(val.begin(), val.end(), val.begin(), ::tolower);
+        if (val == "0" || val == "false" || val == "no" || val == "off" || val == "noprint")
+          flag = false;
+      }
+      driverjson["full_9x9"] = flag;
+
+    } else if (mystring_contains(line, "lattice_maxiter")) {
        ss = mystring_split0(line);
        if (ss.size() > 1)
           driverjson["lattice_maxiter"] = std::stoi(ss[1]);
@@ -3547,11 +3585,8 @@ int parse_task(std::string rtdbstring)
       if (mystring_contains(task_str, "pspw")) 
       {
          // Compound Tasks (Checked before baseline signatures)
-         if (mystring_contains(task_str, "elastic"))             return 12;
          if (mystring_contains(task_str, "fdcheck"))               return 13;
          //if (mystring_contains(task_str, "sella"))               return 13;
-         if (mystring_contains(task_str, "ensemble_energy"))     return 14;
-         if (mystring_contains(task_str, "ensemble_gradient"))   return 15;
          if (mystring_contains(task_str, "ensemble_stress"))     return 16;
          if (mystring_contains(task_str, "ensemble_optimize"))   return 17;
          if (mystring_contains(task_str, "ensemble_phonon"))     return 18;
@@ -3559,6 +3594,7 @@ int parse_task(std::string rtdbstring)
          //if (mystring_contains(task_str, "surface_ts"))          return 20;
 
          // Fundamental Tasks
+         if (mystring_contains(task_str, "elastic"))             return 15;
          if (mystring_contains(task_str, "stress_fd"))           return 14;
          if (mystring_contains(task_str, "relax"))               return 12;
          if (mystring_contains(task_str, "gradientstress"))      return 11;
@@ -3580,18 +3616,15 @@ int parse_task(std::string rtdbstring)
       if (mystring_contains(task_str, "band")) 
       {
          // Compound Tasks (Checked before baseline signatures)
-         if (mystring_contains(task_str, "elastic"))             return 32;
-         if (mystring_contains(task_str, "fdcheck"))               return 33;
-         //if (mystring_contains(task_str, "sella"))               return 33;
-         if (mystring_contains(task_str, "ensemble_energy"))     return 34;
-         if (mystring_contains(task_str, "ensemble_gradient"))   return 35;
-         if (mystring_contains(task_str, "ensemble_stress"))     return 36;
-         if (mystring_contains(task_str, "ensemble_optimize"))   return 37;
-         if (mystring_contains(task_str, "ensemble_phonon"))     return 38;
-         //if (mystring_contains(task_str, "surface_absorption"))  return 39;
-         //if (mystring_contains(task_str, "surface_ts"))          return 40;
+         //if (mystring_contains(task_str, "fdcheck"))            return 33;
+         if (mystring_contains(task_str, "ensemble_stress"))      return 36;
+         if (mystring_contains(task_str, "ensemble_optimize"))    return 37;
+         if (mystring_contains(task_str, "ensemble_phonon"))      return 38;
+         //if (mystring_contains(task_str, "surface_absorption")) return 39;
+         //if (mystring_contains(task_str, "surface_ts"))         return 40;
 
          // Fundamental Tasks
+         if (mystring_contains(task_str, "elastic"))             return 35;
          if (mystring_contains(task_str, "stress_fd"))           return 34;
          if (mystring_contains(task_str, "relax"))               return 32;
          if (mystring_contains(task_str, "gradientstress"))      return 31;

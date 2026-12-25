@@ -12,6 +12,9 @@ using minimizer_function = int (*)(MPI_Comm, std::string&, std::ostream&);
 extern int driver_optimizer(MPI_Comm, std::string &, std::ostream &, minimizer_function);
 extern int driver_fdcheck(MPI_Comm, std::string &, std::ostream &, minimizer_function);
 extern int driver_stress_fd(MPI_Comm, std::string &, std::ostream &, minimizer_function);
+extern int driver_elastic_strain(MPI_Comm, std::string &, std::ostream &, minimizer_function,
+                                 double, bool, bool, bool);
+
 
 extern int band_cpsd(MPI_Comm, std::string &);
 extern int band_minimizer(MPI_Comm, std::string &, std::ostream &);
