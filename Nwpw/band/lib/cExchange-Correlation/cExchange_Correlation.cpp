@@ -364,6 +364,94 @@ void cXC_Operator::gga_gen_tau(const int ispin, const int neq[2], const double *
  *        XC_Operator::gga_gen_tau_uv      *
  *                                         *
  *******************************************/
+/**
+ * @brief Generate the meta-GGA kinetic-energy-stress tensor τ_uv(r).
+ *
+ * Computes the real-space strain-derivative tensor of the kinetic energy
+ * density τ(r) for meta-GGA (SCAN) XC stress calculations:
+ *
+ * \f[
+ *   \tau_{uv}(r) \;=\; \sum_{i,\mathbf{k}} w_{\mathbf{k}}\,
+ *     \operatorname{Re}\!\left[
+ *       (\nabla_u \psi_{i\mathbf{k}})^* (\nabla_v \psi_{i\mathbf{k}})
+ *     \right]
+ * \f]
+ *
+ * This field is the explicit strain derivative of τ at fixed wavefunction
+ * coefficients under a uniform strain ε:
+ *
+ * \f[
+ *   \tau\big((1+\varepsilon)r'\big) \;=\; \tau(r') - \sum_{uv}\varepsilon_{uv}\,\tau_{uv}(r')
+ * \f]
+ *
+ * It is the meta-GGA analog of the GGA density-gradient tensor ∇n ⊗ ∇n,
+ * but contracted over orbital gradients ∇ψ_i rather than the density gradient.
+ * Once generated, the τ contribution to the stress is simply
+ *
+ * \f[
+ *   \sigma^{\tau}_{uv} \;=\; \int \frac{\partial f}{\partial \tau}(r)\,
+ *       \tau_{uv}(r)\, dr
+ * \f]
+ *
+ * which is evaluated in v_exc_tau_euv / v_cmexc_euv using the cached
+ * dfdtau(r) field from the last XC evaluation.
+ *
+ * **Normalization.** There is **no** factor of ½ in τ_uv. Because
+ * \f$\tau = \tfrac{1}{2}\sum_i |\nabla\psi_i|^2\f$, the factor of 2 from
+ * differentiating \f$|·|^2\f$ cancels the ½ in τ. The result satisfies the
+ * trace identity
+ *
+ * \f[
+ *   \tau_{xx}(r) + \tau_{yy}(r) + \tau_{zz}(r) \;=\; 2\,\tau(r),
+ * \f]
+ *
+ * which is a useful validation check against `gga_gen_tau`. Note that the
+ * prefactor here is @c 1/ω (not @c ½/ω as in `gga_gen_tau`).
+ *
+ * **Storage.** Results are written to the class member @c tau_uv in a
+ * per-spin, component-major layout:
+ *
+ *     tau_uv[ ms*6*nfft3d + c*nfft3d + i ]
+ *
+ * where
+ *   - @c ms ∈ [0, ispin)     — spin block
+ *   - @c c  ∈ [0, 6)         — symmetric component
+ *                              0:xx  1:yy  2:zz  3:xy  4:xz  5:yz
+ *   - @c i  ∈ [0, nfft3d)    — real-space grid index
+ *
+ * The six symmetric components are stored; the off-diagonal partner
+ * (yx, zx, zy) is obtained by symmetry when assembling the 9-component
+ * stress tensor.
+ *
+ * Per-spin storage is required because SCAN exchange is spin-resolved
+ * in τ (the iso-orbital indicator α is computed separately for up/down).
+ * The correlation part uses only the spin-summed τ_total, which is obtained
+ * for free by summing the per-spin τ_uv blocks.
+ *
+ * **Preconditions.**
+ *   - @c use_mgga must be true; otherwise the routine returns immediately.
+ *   - @c psi must contain the converged / current band coefficients in the
+ *     same packed layout used by `gga_gen_tau`.
+ *   - @c tau_uv must be allocated (size @c 6*ispin*nfft3d) before calling.
+ *
+ * **Postconditions.**
+ *   - @c tau_uv contains the accumulated (and MPI-summed) τ_uv field on exit.
+ *   - No other class state is modified.
+ *
+ * @param[in] ispin  Number of spin channels (1 = restricted, 2 = unrestricted).
+ * @param[in] neq    Two-element array of band counts per spin channel;
+ *                   neq[0] = number of up (or restricted) bands,
+ *                   neq[1] = number of down bands (ignored when ispin == 1).
+ * @param[in] psi    Packed wavefunction coefficient array in the layout
+ *                   expected by `tcr_pack_iMul_unpack_fft` and the
+ *                   `psi + n*npack2 + nbq*ishift` offset scheme.
+ *
+ * @note Typically called once per SCF/geometry iteration, after `gga_gen_tau`
+ *       and before `v_exc_all` / `v_exc_tau_euv`, so that the subsequent
+ *       stress contraction sees a consistent (τ, τ_uv, dfdtau) set.
+ *
+ * @see gga_gen_tau, v_exc_all, v_exc_tau_euv, c3db::cr_addsqr, c3db::cr_addmul
+ */
 void cXC_Operator::gga_gen_tau_uv(const int ispin, const int neq[2], const double *psi)
 {
     if (!this->use_mgga) {

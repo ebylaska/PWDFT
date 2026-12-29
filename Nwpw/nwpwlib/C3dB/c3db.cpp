@@ -1964,7 +1964,54 @@ void c3db::cr_addsqr(const double *ptr2, double *ptr3)
  *        c3db::cr_addmul       *
  *                              *
  ********************************/
-// dst += Re(a* · b) = a_r·b_r + a_i·b_i
+/**
+ * dst += Re(a* · b) = a_r·b_r + a_i·b_i
+ *
+ * @brief Accumulate the real inner product of two complex arrays into a real buffer.
+ *
+ * For each pair of complex entries @f$a_i = a_i^r + i a_i^i@f$ and
+ * @f$b_i = b_i^r + i b_i^i@f$ (both stored in interleaved real/imag
+ * layout), computes
+ *
+ * \f[
+ *   \operatorname{Re}\!\left(a_i^*\, b_i\right)
+ *     \;=\; a_i^r b_i^r + a_i^i b_i^i
+ * \f]
+ *
+ * and **accumulates** it into the real output array:
+ *
+ * \f[
+ *   p_i \;\leftarrow\; p_i + \operatorname{Re}\!\left(a_i^*\, b_i\right).
+ * \f]
+ *
+ * This is the two-input, complex-to-real analogue of @c cr_addsqr, which
+ * computes the diagonal case @f$a_i^* a_i = |a_i|^2@f$.  The “cr” prefix
+ * follows the codebase convention for complex → real operations
+ * (inputs are complex-interleaved, output is real), and “add” indicates
+ * accumulation into @p dst rather than overwriting it.
+ *
+ * The loop is manually unrolled in blocks of 5 for improved vectorization
+ * on large @c nfft3d_map arrays.
+ *
+ * @param[in]     a    Complex input array (size @c 2*nfft3d_map),
+ *                     interleaved real/imag: (r,i, r,i, …).
+ * @param[in]     b    Complex input array (size @c 2*nfft3d_map),
+ *                     same layout as @p a.
+ * @param[in,out] dst  Real accumulation buffer (size @c nfft3d_map);
+ *                     receives @f$\operatorname{Re}(a_i^* b_i)@f$ added
+ *                     to its existing values.
+ *
+ * @note For complex wavefunctions in a plane-wave basis, @p a and @p b
+ *       are typically different Cartesian gradient components of the
+ *       same orbital, so the six symmetric products
+ *       (xx, yy, zz, xy, xz, yz) of the meta-GGA kinetic-energy-stress
+ *       tensor @f$\tau_{uv}@f$ can be accumulated with one call each.
+ *       When @p a and @p b are the same array the result is @f$|a|^2@f$,
+ *       matching @c cr_addsqr; the general two-input form is what
+ *       `gga_gen_tau_uv` needs for the off-diagonal cross-products.
+ *
+ * @see cr_addsqr, rr_addsqr, gga_gen_tau_uv
+ */
 void c3db::cr_addmul(const double *a, const double *b, double *dst)
 {
    int m = nfft3d_map % 5;
