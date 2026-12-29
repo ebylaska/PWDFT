@@ -1961,6 +1961,38 @@ void c3db::cr_addsqr(const double *ptr2, double *ptr3)
 
 /********************************
  *                              *
+ *        c3db::cr_addmul       *
+ *                              *
+ ********************************/
+// dst += Re(a* · b) = a_r·b_r + a_i·b_i
+void c3db::cr_addmul(const double *a, const double *b, double *dst)
+{
+   int m = nfft3d_map % 5;
+   if (m > 0)
+      for (auto i=0; i<m; ++i)
+      {
+         int ir = 2*i, ii = 2*i+1;
+         dst[i] += a[ir]*b[ir] + a[ii]*b[ii];
+      }
+   if (nfft3d_map < 5)
+      return;
+   for (auto i=m; i<nfft3d_map; i += 5)
+   {
+      int ir0 = 2*i,     ii0 = 2*i+1;
+      int ir1 = 2*(i+1), ii1 = 2*(i+1)+1;
+      int ir2 = 2*(i+2), ii2 = 2*(i+2)+1;
+      int ir3 = 2*(i+3), ii3 = 2*(i+3)+1;
+      int ir4 = 2*(i+4), ii4 = 2*(i+4)+1;
+      dst[i]   += a[ir0]*b[ir0] + a[ii0]*b[ii0];
+      dst[i+1] += a[ir1]*b[ir1] + a[ii1]*b[ii1];
+      dst[i+2] += a[ir2]*b[ir2] + a[ii2]*b[ii2];
+      dst[i+3] += a[ir3]*b[ir3] + a[ii3]*b[ii3];
+      dst[i+4] += a[ir4]*b[ir4] + a[ii4]*b[ii4];
+   }
+}
+
+/********************************
+ *                              *
  *          c3db::r_sqrt        *
  *                              *
  ********************************/

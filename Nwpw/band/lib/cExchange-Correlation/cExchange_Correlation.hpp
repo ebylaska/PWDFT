@@ -18,6 +18,7 @@ class cXC_Operator
    double *rho, *grx, *gry, *grz, *agr, *fn, *fdn;
  
    double *tau,*dfdtau;
+   double *tau_uv;
  
    std::string xc_name,options_disp;
    int gga;
@@ -65,6 +66,7 @@ public:
  
          delete[] tau;
          delete[] dfdtau;
+         delete[] tau_uv;
       }
  
    }
@@ -78,6 +80,8 @@ public:
     void v_exc_tau_euv(int, const double *, const double *, const double *, double *);
 
     void   gga_gen_tau(const int, const int[2], const double *);
+    void   gga_gen_tau_uv(const int, const int[2], const double *);
+
     void   meta_gga_Hpsik(const int, const int[2], const double *, double *);
     double meta_gga_pxc(const int, const int[2], const double *);
     bool   meta_gga_on() { return use_mgga; }

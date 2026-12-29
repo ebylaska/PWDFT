@@ -200,6 +200,7 @@ cXC_Operator::cXC_Operator(Cneb *mygrid, Control2 &control)
           
             tau    = new double[mycneb->nfft3d];
             dfdtau = new double[mycneb->nfft3d];
+            tau_uv = new double[6 * mycneb->nfft3d];        // xx,yy,zz,xy,xz,yz
         }  
         else
         {
@@ -215,6 +216,7 @@ cXC_Operator::cXC_Operator(Cneb *mygrid, Control2 &control)
           
             tau    = new double[2 * mycneb->nfft3d];
             dfdtau = new double[2 * mycneb->nfft3d];
+            tau_uv = new double[6 * 2 * mycneb->nfft3d];    // 6 comps × 2 spins
         }
     }
 
@@ -354,6 +356,82 @@ void cXC_Operator::gga_gen_tau(const int ispin, const int neq[2], const double *
 
     // 7. Final Step: Sum tau across all spins into a single array
     this->mycneb->c3db::parall->Vector_SumAll(2, nbrillq*ispin*nfft3d,tau);
+}
+
+
+/*******************************************
+ *                                         *
+ *        XC_Operator::gga_gen_tau_uv      *
+ *                                         *
+ *******************************************/
+void cXC_Operator::gga_gen_tau_uv(const int ispin, const int neq[2], const double *psi)
+{
+    if (!this->use_mgga) {
+        return;
+    }
+
+    // Same band ranges as gga_gen_tau
+    int n1[2] = {0, 0};
+    int n2[2] = {neq[0], neq[0] + neq[1]};
+
+    // Normalization:
+    //   tau    (gga_gen_tau)    = ½ Σ |∇ψ|²     → scal2 = ½/ω
+    //   tau_uv (this routine)   = Σ (∇_u ψ)(∇_v ψ) → scal = 1/ω
+    // So trace(tau_uv) = tau_xx + tau_yy + tau_zz = 2·tau.
+    // See the derivation note below for why there is no ½ here.
+    double scal = 1.0 / this->mycneb->lattice->omega();
+
+    size_t npack2  = 2*this->mycneb->CGrid::npack1_max();
+    size_t nfft3d  = this->mycneb->nfft3d;
+    size_t n2ft3d  = this->mycneb->n2ft3d;
+    int    nbrillq = this->mycneb->nbrillq;
+    int    ishift  = (neq[0]+neq[1])*npack2;
+
+    // Three gradient scratch buffers — kept alive for the cross-products.
+    std::vector<double> gx(n2ft3d, 0.0);
+    std::vector<double> gy(n2ft3d, 0.0);
+    std::vector<double> gz(n2ft3d, 0.0);
+
+    // Zero the 6 symmetric components × ispin.  Layout (per spin block):
+    //   tau_uv[ms*6*nfft3d + c*nfft3d + i]
+    //   c = 0:xx  1:yy  2:zz  3:xy  4:xz  5:yz
+    this->mycneb->r_nzero(6*ispin, tau_uv);
+
+    for (int nbq = 0; nbq < nbrillq; ++nbq)
+    {
+        double weight = this->mycneb->pbrill_weight(nbq);
+        int nbq1 = nbq + 1;
+
+        for (int ms = 0; ms < ispin; ++ms)
+        {
+            size_t tau_uv_off = ms * 6 * nfft3d;
+
+            for (int n = n1[ms]; n < n2[ms]; ++n)
+            {
+                const double *psi_n = psi + n*npack2 + nbq*ishift;
+
+                // Compute ∇ψ for all 3 directions and KEEP all three
+                this->mycneb->tcr_pack_iMul_unpack_fft(nbq1, this->mycneb->Gpackxyz(nbq1, 0), psi_n, gx.data());
+                this->mycneb->tcr_pack_iMul_unpack_fft(nbq1, this->mycneb->Gpackxyz(nbq1, 1), psi_n, gy.data());
+                this->mycneb->tcr_pack_iMul_unpack_fft(nbq1, this->mycneb->Gpackxyz(nbq1, 2), psi_n, gz.data());
+
+                // Symmetric cross-products τ_uv = (∇_u ψ)(∇_v ψ)
+                this->mycneb->cr_addmul(gx.data(), gx.data(), tau_uv + tau_uv_off + 0*nfft3d); // xx
+                this->mycneb->cr_addmul(gy.data(), gy.data(), tau_uv + tau_uv_off + 1*nfft3d); // yy
+                this->mycneb->cr_addmul(gz.data(), gz.data(), tau_uv + tau_uv_off + 2*nfft3d); // zz
+                this->mycneb->cr_addmul(gx.data(), gy.data(), tau_uv + tau_uv_off + 3*nfft3d); // xy
+                this->mycneb->cr_addmul(gx.data(), gz.data(), tau_uv + tau_uv_off + 4*nfft3d); // xz
+                this->mycneb->cr_addmul(gy.data(), gz.data(), tau_uv + tau_uv_off + 5*nfft3d); // yz
+            }
+
+            // Same weight*scal prefactor pattern as gga_gen_tau (but no ½)
+            for (int c = 0; c < 6; ++c)
+                this->mycneb->r_SMul(weight*scal, tau_uv + tau_uv_off + c*nfft3d);
+        }
+    }
+
+    // Sum across ranks — same pattern as gga_gen_tau
+    this->mycneb->c3db::parall->Vector_SumAll(2, nbrillq*ispin*6*nfft3d, tau_uv);
 }
 
 

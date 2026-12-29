@@ -106,6 +106,7 @@ public:
  
    void cr_sqr(const double *, double *);
    void cr_addsqr(const double *, double *);
+   void cr_addmul(const double *, const double *, double *);
    void r_sqr(double *);
    void rr_sqr(const double *, double *);
    void rr_addsqr(const double *, double *);
