@@ -13,7 +13,7 @@ extern int driver_optimizer(MPI_Comm, std::string &, std::ostream &, minimizer_f
 extern int driver_fdcheck(MPI_Comm, std::string &, std::ostream &, minimizer_function);
 extern int driver_stress_fd(MPI_Comm, std::string &, std::ostream &, minimizer_function);
 extern int driver_elastic_strain(MPI_Comm, std::string &, std::ostream &, minimizer_function,
-                                 double, bool, bool, bool);
+                                 double, bool, bool, bool, bool relax_ions_in_fd = false);
 
 
 extern int band_cpsd(MPI_Comm, std::string &);

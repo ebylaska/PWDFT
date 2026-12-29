@@ -11,6 +11,12 @@ extern void v_cmexc(const int, Cneb *, cvdw_DF *, const double *, double *,
                     double *, double *, double *, double *, 
                     double *, double *, double *);
 
+//void v_cwexc_euv(const int, Cneb *, cvdw_DF *,  const double *,
+//                 const double, const double, double *);
+void v_cmexc_euv(const int, Cneb *, cvdw_DF *,  const double *, double *,
+                 const double , const double ,
+                 double *);
+
 }
 #endif
 

@@ -2620,6 +2620,17 @@ static json parse_driver(json driverjson, int *curptr,
       }
       driverjson["full_9x9"] = flag;
 
+    } else if (mystring_contains(line, "relax_ions_in_fd")) {
+      bool flag = true;
+      ss = mystring_split0(line);
+      if (ss.size() > 1) {
+        std::string val = ss[1];
+        std::transform(val.begin(), val.end(), val.begin(), ::tolower);
+        if (val == "0" || val == "false" || val == "no" || val == "off" || val == "noprint")
+          flag = false;
+      }
+      driverjson["relax_ions_in_fd"] = flag;
+
     } else if (mystring_contains(line, "lattice_maxiter")) {
        ss = mystring_split0(line);
        if (ss.size() > 1)

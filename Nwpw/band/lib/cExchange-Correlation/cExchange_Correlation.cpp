@@ -270,6 +270,15 @@ void cXC_Operator::v_exc_euv(const int ispin, const double *dn, double *tstress)
    v_cwexc_euv(gga,mycneb,myvdw,dn, 1.0,1.0,tstress);
 }
 
+/*******************************************
+ *                                         *
+ *       XC_Operator::v_exc_tau_euv         *
+ *                                         *
+ *******************************************/
+ void v_exc_tau_euv(int ispin, const double *dn, double *tstress)
+{
+   //v_cmexc_euv(gga,mycneb,myvdw,dn,tau,1.0,1.0,tstress);
+}
 
 /*******************************************
  *                                         *

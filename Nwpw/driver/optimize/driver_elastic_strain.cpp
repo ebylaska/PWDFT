@@ -38,6 +38,124 @@ using minimizer_function = electronic_minimizer;
 
 extern int driver_stress_fd(MPI_Comm, std::string &, std::ostream &, minimizer_function);
 
+static void monkhorst_pack_timereversal_prune(std::vector<std::vector<double>>& ks)
+{
+   size_t nks = ks.size();
+   size_t nks2 = 0;
+   std::vector<double> kvector;
+
+   std::vector<std::vector<double>> updated_ks;
+
+   for (size_t i = 0; i < nks - 1; ++i)
+   {
+      if (ks[i][3] > 0.0)
+      {
+         for (size_t j = i + 1; j < nks; ++j)
+         {
+            if (std::abs(ks[i][0] + ks[j][0]) < 1.0e-9 &&
+                std::abs(ks[i][1] + ks[j][1]) < 1.0e-9 &&
+                std::abs(ks[i][2] + ks[j][2]) < 1.0e-9) {
+                double tmp3 = ks[i][3] + ks[j][3];
+                ks[i][3] = tmp3;
+                ks[j][3] = 0.0;
+                break;
+            }
+         }
+      }
+   }
+
+
+   for (size_t i = 0; i < nks; ++i)
+   {
+      if (std::abs(ks[i][3]) > 1.0e-9)
+      {
+         kvector = {ks[i][0], ks[i][1], ks[i][2], ks[i][3]};
+         updated_ks.push_back(kvector);
+         nks2++;
+      }
+   }
+
+   for (size_t i = 0; i < nks2; ++i)
+   {
+      //double norm = updated_ks[i][0] + updated_ks[i][1] + updated_ks[i][2];
+      //if (norm < 0.0) {
+      //  updated_ks[i][0] = -updated_ks[i][0];
+      //  updated_ks[i][1] = -updated_ks[i][1];
+      //  updated_ks[i][2] = -updated_ks[i][2];
+      //}
+
+      double norm2 = updated_ks[i][0]*updated_ks[i][0]
+                   + updated_ks[i][1]*updated_ks[i][1]
+                   + updated_ks[i][2]*updated_ks[i][2];
+
+      if (norm2 > 0.0)
+      {
+         if (updated_ks[i][2] < 0.0 ||
+            (updated_ks[i][2] == 0.0 && updated_ks[i][1] < 0.0) ||
+            (updated_ks[i][2] == 0.0 && updated_ks[i][1] == 0.0 && updated_ks[i][0] < 0.0))
+         {
+            updated_ks[i][0] = -updated_ks[i][0];
+            updated_ks[i][1] = -updated_ks[i][1];
+            updated_ks[i][2] = -updated_ks[i][2];
+         }
+      }
+   }
+
+   // Replace the original brillouin_zone with the updated data
+   ks = updated_ks; 
+}
+
+static void monkhorst_pack_set(const int nx, const int ny, const int nz, std::vector<std::vector<double>>& ks)
+{
+   int nkx = nx;
+   int nky = ny;
+   int nkz = nz;
+   std::vector<double> kvector;
+
+
+   bool timereverse = true;
+   if (nkx<0)
+   {
+      nkx = -nkx;
+      timereverse = false;
+   }
+   if (nky<0)
+   {
+      nky = -nky;
+      timereverse = false;
+   }
+   if (nkz<0)
+   {
+      nkz = -nkz;
+      timereverse = false;
+   }
+
+   int num_kvectors = nkx*nky*nkz;
+   double weight = 1.0/static_cast<double>(num_kvectors);
+   double xxx = 1.0/(2.0*nkx);
+   double yyy = 1.0/(2.0*nky);
+   double zzz = 1.0/(2.0*nkz);
+   for (auto i3=0; i3<nkz; ++i3)
+   for (auto i2=0; i2<nky; ++i2)
+   for (auto i1=0; i1<nkx; ++i1)
+   {
+      double xx = 1.0 + 2*i1 - nkx;
+      double yy = 1.0 + 2*i2 - nky;
+      double zz = 1.0 + 2*i3 - nkz;
+
+      double kx = xx*xxx;
+      double ky = yy*yyy;
+      double kz = zz*zzz;
+
+      kvector = {kx,ky,kz,weight};
+      ks.push_back(kvector);
+   }
+
+   if (timereverse)
+      monkhorst_pack_timereversal_prune(ks);
+}
+
+
 // 6x6 matrix inversion (Gauss-Jordan with partial pivoting)
 static bool invert_6x6(const double A[36], double Ainv[36])
 {
@@ -338,9 +456,20 @@ static std::string convert_to_p1(std::string rtdbstring)
    }
 
    // --- 2. The brillouin_zone -> the full k-point grid ---
+   std::string kpoint_symmetry = "auto";
    if (j.contains("nwpw") && j["nwpw"].is_object() &&
        j["nwpw"].contains("brillouin_zone") &&
-       j["nwpw"]["brillouin_zone"].is_object())
+       j["nwpw"]["brillouin_zone"].is_object() &&
+       j["nwpw"]["brillouin_zone"].contains("kpoint-symmetry") &&
+       j["nwpw"]["brillouin_zone"]["kpoint-symmetry"].is_string())
+   {
+      kpoint_symmetry = j["nwpw"]["brillouin_zone"]["kpoint-symmetry"].get<std::string>();
+   }
+
+   //if ((j.contains("nwpw") && j["nwpw"].is_object() &&
+   //    j["nwpw"].contains("brillouin_zone") &&
+   //    j["nwpw"]["brillouin_zone"].is_object()))
+   if (kpoint_symmetry != "none")
    {
       json& bz = j["nwpw"]["brillouin_zone"];
 
@@ -349,7 +478,7 @@ static std::string convert_to_p1(std::string rtdbstring)
       if (bz.contains("monkhorst-pack") && bz["monkhorst-pack"].is_array() &&
           bz["monkhorst-pack"].size() == 3)
       {
-         for (int i = 0; i < 3; ++i) mp[i] = bz["monkhorst-pack"][i].get<int>();
+         for (int i=0; i<3; ++i) mp[i] = bz["monkhorst-pack"][i].get<int>();
       }
       double shift[3] = {0.0, 0.0, 0.0};
       if (bz.contains("monkhorst-pack-shift") && bz["monkhorst-pack-shift"].is_array() &&
@@ -358,26 +487,19 @@ static std::string convert_to_p1(std::string rtdbstring)
          for (int i = 0; i < 3; ++i) shift[i] = bz["monkhorst-pack-shift"][i].get<double>();
       }
 
-      // Build the full grid: the (mp[0]*mp[1]*mp[2]) k-points
-      const int nk = mp[0] * mp[1] * mp[2];
-      const double wk = 1.0 / static_cast<double>(nk);
+      // Build the full grid into a std::vector
 
+      const int nk = mp[0] * mp[1] * mp[2];
+      std::vector<std::vector<double>> ks;
+      monkhorst_pack_set(mp[0], mp[1], mp[2], ks);
+
+      // Convert to json
       json kvectors = json::array();
-      for (int i = 0; i < mp[0]; ++i)
-      for (int jj = 0; jj < mp[1]; ++jj)
-      for (int kk = 0; kk < mp[2]; ++kk)
-      {
-         // MP k-point: k = (i + shift)/mp — in the [-0.5, 0.5) or [0, 1) convention
-         double kx = (static_cast<double>(i) + shift[0]) / static_cast<double>(mp[0]);
-         double ky = (static_cast<double>(jj) + shift[1]) / static_cast<double>(mp[1]);
-         double kz = (static_cast<double>(kk) + shift[2]) / static_cast<double>(mp[2]);
-         // Wrap to [-0.5, 0.5) — the convention the band driver uses
-         // (the original k-points are <0.375, ...> — the positive — check the convention)
-         kvectors.push_back(json::array({kx, ky, kz, wk}));
-      }
+      for (const auto& k : ks)
+         kvectors.push_back(json::array({k[0], k[1], k[2], k[3]}));
 
       bz["kvectors"] = kvectors;
-      bz["num_kpoints_effective"] = nk;
+      bz["num_kpoints_effective"] = static_cast<int>(ks.size());
       bz["num_kpoints_original"] = nk;
       bz["monkhorst-pack"] = json::array({mp[0], mp[1], mp[2]});
       bz["monkhorst-pack-shift"] = json::array({shift[0], shift[1], shift[2]});
@@ -416,7 +538,8 @@ int driver_elastic_strain(MPI_Comm comm_world0,
                           double delta_epsilon,
                           bool use_fd_stress,
                           bool elastic_symmetry_on,
-                          bool full_9x9)
+                          bool full_9x9,
+                          bool relax_ions_in_fd = false)
 {
    if (minimizer == nullptr)
    {
@@ -470,6 +593,84 @@ int driver_elastic_strain(MPI_Comm comm_world0,
    };
    const double V_bohr3 = std::abs(det3x3(unita));
 
+   // --- IO: dump the starting state (before the FD loop) ---
+   if (oprint)
+   {
+      // The effective symmetry (the original — the space group)
+      std::string sg_name = myion.symmetry_group_name();
+      int sg_number = -1;
+      if (rtdbjson.contains("effective_symmetry") &&
+          rtdbjson["effective_symmetry"].contains("ita_number"))
+         sg_number = rtdbjson["effective_symmetry"]["ita_number"].get<int>();
+
+      coutput << tag << "==============================================\n"
+              << tag << " ELASTIC STRAIN CALCULATION\n"
+              << tag << "==============================================\n"
+              << tag << " delta_epsilon = " << delta_epsilon << "\n"
+              << tag << " relax_ions_in_fd = " << (relax_ions_in_fd ? "true" : "false") << "\n"
+              << tag << " use_fd_stress = " << (use_fd_stress ? "true" : "false") << "\n"
+              << tag << " elastic_symmetry_on = " << (elastic_symmetry_on ? "true" : "false") << "\n"
+              << tag << " full_9x9 = " << (full_9x9 ? "true" : "false") << "\n"
+              << tag << " space_group = " << sg_name << " (No. " << sg_number << ")\n"
+              << tag << " crystal_system = " << crystal_system_from_space_group_number(sg_number) << "\n"
+              << tag << " symmetry_nops = " << myion.symmetry_nops() << "\n"
+              << tag << " has_symmetry = " << (myion.has_symmetry() ? "true" : "false") << "\n";
+      if (relax_ions_in_fd && elastic_symmetry_on)
+      {
+         coutput << tag << " WARNING: relax_ions_in_fd with elastic_symmetry_on; "
+                 << "internal-strain symmetry may not be handled correctly. "
+                 << "Consider elastic_symmetry_on = false.\n";
+      }
+
+      // The lattice
+      coutput << tag << " lattice (bohr):\n";
+      for (int i = 0; i < 3; ++i)
+         coutput << tag << "   a" << (i+1) << " = < "
+                 << std::setw(12) << std::fixed << std::setprecision(6)
+                 << unita[3*i + 0] << " "
+                 << std::setw(12) << unita[3*i + 1] << " "
+                 << std::setw(12) << unita[3*i + 2] << " >\n";
+      coutput << tag << " volume = " << V_bohr3 << " bohr^3\n";
+
+      // The k-points (the original — before the P1 conversion)
+      if (rtdbjson.contains("nwpw") && rtdbjson["nwpw"].is_object() &&
+          rtdbjson["nwpw"].contains("brillouin_zone") &&
+          rtdbjson["nwpw"]["brillouin_zone"].is_object())
+      {
+         const auto& bz = rtdbjson["nwpw"]["brillouin_zone"];
+         int nk_eff = -1, nk_orig = -1;
+         if (bz.contains("num_kpoints_effective"))
+            nk_eff = bz["num_kpoints_effective"].get<int>();
+         if (bz.contains("num_kpoints_original"))
+            nk_orig = bz["num_kpoints_original"].get<int>();
+         coutput << tag << " k-points (original): effective = " << nk_eff
+                 << ", original = " << nk_orig << "\n";
+         if (bz.contains("monkhorst-pack") && bz["monkhorst-pack"].is_array() &&
+             bz["monkhorst-pack"].size() == 3)
+            coutput << tag << " monkhorst-pack = "
+                    << bz["monkhorst-pack"][0].get<int>() << " "
+                    << bz["monkhorst-pack"][1].get<int>() << " "
+                    << bz["monkhorst-pack"][2].get<int>() << "\n";
+      }
+
+      // The P1 RTDB (the FD — the full k-point grid — the no symmetry)
+      json p1json = json::parse(rtdb_p1);
+      if (p1json.contains("nwpw") && p1json["nwpw"].is_object() &&
+          p1json["nwpw"].contains("brillouin_zone") &&
+          p1json["nwpw"]["brillouin_zone"].is_object())
+      {
+         const auto& bz = p1json["nwpw"]["brillouin_zone"];
+         int nk_eff = -1, nk_orig = -1;
+         if (bz.contains("num_kpoints_effective"))
+            nk_eff = bz["num_kpoints_effective"].get<int>();
+         if (bz.contains("num_kpoints_original"))
+            nk_orig = bz["num_kpoints_original"].get<int>();
+         coutput << tag << " k-points (P1 FD): effective = " << nk_eff
+                 << ", original = " << nk_orig << "\n";
+      }
+      coutput << tag << "==============================================\n";
+   }
+
    // --- Read the symmetry ops (for the later symmetrization) ---
    std::vector<std::array<double, 9>> rotations_frac;
    if (rtdbjson.contains("effective_symmetry") &&
@@ -512,6 +713,17 @@ int driver_elastic_strain(MPI_Comm comm_world0,
    std::array<double, 81> H{};
    H.fill(0.0);
 
+   // run the structure again, but with more kpoints. To help initialize the wavefunctions
+   json r0 = compute_egs_values(3, comm_world0, minimizer, rtdb_p1, coutput);
+   const double e0 = r0.at("energy").get<double>();
+   if (oprint)
+   {
+      std::ios old_state(nullptr);
+      old_state.copyfmt(coutput);
+      coutput << tag << " initial energy = " << std::setprecision(6) << e0 << std::endl;
+      coutput.copyfmt(old_state);
+   }
+
    // --- FD over the strain components ---
    for (int is = 0; is < n_strain; ++is)
    {
@@ -544,6 +756,27 @@ int driver_elastic_strain(MPI_Comm comm_world0,
       {
          coutput << tag << " driver_elastic_strain: failed to apply strain\n";
          return 1;
+      }
+
+      // --- Optional: relax ions at fixed (strained) cell ---
+      if (relax_ions_in_fd)
+      {
+         // Build an AtomContext for the strained, P1 RTDB.
+         AtomContext atom_ctx;
+         atom_ctx.oprint           = oprint;
+         atom_ctx.tag              = tag;
+         atom_ctx.max_steps        = 50;          // or control.driver_maxiter()
+         atom_ctx.minimum_gradient = 1.0e-4;      // tight: FD stress depends on it
+         atom_ctx.initial_step     = 0.1;
+         atom_ctx.use_symmetry     = false;        // P1 — no symmetry in strained cell
+         atom_ctx.ops              = {};           // empty ops
+
+         if (atom_minimizer(comm_world0, plus_rtdb, coutput, minimizer, atom_ctx) != 0 ||
+             atom_minimizer(comm_world0, minus_rtdb, coutput, minimizer, atom_ctx) != 0)
+         {
+            coutput << tag << " driver_elastic_strain: ion relaxation failed\n";
+            return 1;
+         }
       }
 
       // Evaluate the stress (lattice gradient F_im = dE/da_im) at +δ and -δ
@@ -710,6 +943,28 @@ int driver_elastic_strain(MPI_Comm comm_world0,
             coutput << std::setw(12) << std::fixed << std::setprecision(3)
                     << C_voigt[6*I + J] << " ";
          coutput << "\n";
+      }
+   }
+
+   // --- Print the full 9x9 tensor (only meaningful when full_9x9 was run) ---
+   if (oprint)
+   {
+      if (full_9x9)
+      {
+         coutput << tag << "--- Elastic Tensor (9x9, GPa) ---\n";
+         for (int row = 0; row < 9; ++row)
+         {
+            coutput << tag << " ";
+            for (int col = 0; col < 9; ++col)
+               coutput << std::setw(12) << std::fixed << std::setprecision(3)
+                       << C_GPa[row*9 + col] << " ";
+            coutput << "\n";
+         }
+      }
+      else
+      {
+         coutput << tag << "--- 9x9 tensor not computed (full_9x9 = false); "
+                 << "only the 6x6 Voigt block is available ---\n";
       }
    }
 

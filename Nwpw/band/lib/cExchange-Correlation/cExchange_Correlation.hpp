@@ -75,6 +75,8 @@ public:
 
  
     // meta gga routines
+    void v_exc_tau_euv(int, const double *, const double *, const double *, double *);
+
     void   gga_gen_tau(const int, const int[2], const double *);
     void   meta_gga_Hpsik(const int, const int[2], const double *, double *);
     double meta_gga_pxc(const int, const int[2], const double *);

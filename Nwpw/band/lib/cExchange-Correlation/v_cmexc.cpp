@@ -17,7 +17,7 @@ namespace pwdft {
 #define dncut 1.0e-30
 
 /********************************
- *				                    *
+ *                              *
  *            v_cmexc           *
  *                              *
  ********************************/
@@ -387,5 +387,17 @@ void v_cmexc(const int gga, Cneb *mycneb,  cvdw_DF *vdw, const double *dn, doubl
       mycneb->rcr_Minus(fndn, fdndn, xcpdn);
    }
 }
+
+/********************************
+ *                              *
+ *         v_cmexc_euv          *
+ *                              *
+ ********************************/
+void v_cmexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,  const double *dn, double *tau,
+                 const double x_parameter, const double c_parameter,
+                 double *stress)
+{
+}
+
 
 } // namespace pwdft

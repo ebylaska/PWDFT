@@ -1582,6 +1582,15 @@ public:
          for (auto uv=0; uv<9; ++uv)
             tstress[uv] += tstress2[uv];
       }
+
+      if (myxc->meta_gga_on())
+      {
+         double tstress2[9] = {0};
+         //myxc->v_exc_tau_euv(ispin,rho1_all,psi1,occ1,tstress2);
+   
+         for (auto uv=0; uv<9; ++uv)
+            tstress[uv] += tstress2[uv];
+      }
    }  
 
    /*******************************************

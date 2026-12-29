@@ -1222,6 +1222,7 @@ int main(int argc, char *argv[]) {
         json rtdb_json = json::parse(rtdbstr);
 
         double delta_epsilon = 1.0e-3;   // default
+        bool relax_ions_in_fd  = false;  // default
         bool use_fd_stress = false;      // default
         bool elastic_symmetry_on = true; // default
         bool full_9x9 = true;            // default
@@ -1231,6 +1232,8 @@ int main(int argc, char *argv[]) {
            const auto& drv = rtdb_json["driver"];
            if (drv.contains("delta_epsilon") && drv["delta_epsilon"].is_number_float())
               delta_epsilon = drv["delta_epsilon"].get<double>();
+           if (drv.contains("relax_ions_in_fd") && drv["relax_ions_in_fd"].is_boolean())
+              relax_ions_in_fd = drv["relax_ions_in_fd"].get<bool>();
            if (drv.contains("use_fd_stress") && drv["use_fd_stress"].is_boolean())
               use_fd_stress = drv["use_fd_stress"].get<bool>();
            if (drv.contains("elastic_symmetry_on") && drv["elastic_symmetry_on"].is_boolean())
@@ -1241,7 +1244,7 @@ int main(int argc, char *argv[]) {
 
         MPI_Barrier(MPI_COMM_WORLD);
         ierr += pwdft::driver_elastic_strain(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::pspw_minimizer,
-                                             delta_epsilon, use_fd_stress, elastic_symmetry_on, full_9x9);
+                                             delta_epsilon, use_fd_stress, elastic_symmetry_on, full_9x9, relax_ions_in_fd);
      }
 
      /* pspw_compound_driver */
@@ -1301,6 +1304,7 @@ int main(int argc, char *argv[]) {
         json rtdb_json = json::parse(rtdbstr);
 
         double delta_epsilon = 1.0e-3;   // default
+        bool relax_ions_in_fd  = false;  // default
         bool use_fd_stress = false;      // default
         bool elastic_symmetry_on = true; // default
         bool full_9x9 = true;            // default
@@ -1310,6 +1314,8 @@ int main(int argc, char *argv[]) {
            const auto& drv = rtdb_json["driver"];
            if (drv.contains("delta_epsilon") && drv["delta_epsilon"].is_number_float())
               delta_epsilon = drv["delta_epsilon"].get<double>();
+           if (drv.contains("relax_ions_in_fd") && drv["relax_ions_in_fd"].is_boolean())
+              relax_ions_in_fd = drv["relax_ions_in_fd"].get<bool>();
            if (drv.contains("use_fd_stress") && drv["use_fd_stress"].is_boolean())
               use_fd_stress = drv["use_fd_stress"].get<bool>();
            if (drv.contains("elastic_symmetry_on") && drv["elastic_symmetry_on"].is_boolean())
@@ -1320,7 +1326,7 @@ int main(int argc, char *argv[]) {
 
         MPI_Barrier(MPI_COMM_WORLD);
         ierr += pwdft::driver_elastic_strain(MPI_COMM_WORLD, rtdbstr, std::cout, pwdft::band_minimizer,
-                                             delta_epsilon, use_fd_stress, elastic_symmetry_on, full_9x9);
+                                             delta_epsilon, use_fd_stress, elastic_symmetry_on, full_9x9, relax_ions_in_fd);
      }
 
      /* band_compound_driver */
