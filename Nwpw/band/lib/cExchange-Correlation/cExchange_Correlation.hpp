@@ -75,9 +75,9 @@ public:
     void v_exc_euv(int, const double *, double *);
 
 
- 
     // meta gga routines
-    void v_exc_tau_euv(int, const double *, const double *, const double *, double *);
+    //void v_exc_tau_euv(int, double *);
+
 
     void   gga_gen_tau(const int, const int[2], const double *);
     void   gga_gen_tau_uv(const int, const int[2], const double *);
@@ -86,6 +86,7 @@ public:
     double meta_gga_pxc(const int, const int[2], const double *);
     bool   meta_gga_on() { return use_mgga; }
     bool   gga_on() { return use_gga; }
+    //bool gga_on() { return use_gga || use_mgga; }
  
     //output routine
     friend std::ostream &operator<<(std::ostream &os, const cXC_Operator &xc) 

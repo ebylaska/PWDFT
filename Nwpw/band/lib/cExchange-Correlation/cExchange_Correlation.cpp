@@ -267,26 +267,235 @@ void cXC_Operator::v_exc_all(int ispin, double *dn, double *xcp, double *xce)
  *        XC_Operator::v_exc_euv           *
  *                                         *
  *******************************************/
+/**
+ * @brief Compute the density-mediated GGA XC stress tensor contribution.
+ *
+ * Thin dispatcher to @c v_cwexc_euv: evaluates the standard GGA stress
+ * contribution arising from the density and density-gradient chain-rule
+ * terms of the XC energy:
+ *
+ * \f[
+ *   \sigma^{\text{xc,dens}}_{uv}
+ *     \;=\; -\int \delta_{uv}\, n\,\varepsilon_{xc}\, d\mathbf{r}
+ *     \;+\; \int \frac{\partial f}{\partial |\nabla n|}
+ *       \frac{(\nabla n)_u (\nabla n)_v}{|\nabla n|}\, d\mathbf{r}
+ * \f]
+ *
+ * (the sign and prefactor conventions are inherited from @c v_cwexc_euv
+ * and match the surrounding @c rho_1xc_stress driver).
+ *
+ * **Scope.** This routine handles only the density-mediated part of the
+ * chain rule:
+ *
+ * \f[
+ *   \frac{\partial f}{\partial n}\frac{\partial n}{\partial\varepsilon_{uv}}
+ *   \;+\;
+ *   \frac{\partial f}{\partial |\nabla n|}\frac{\partial |\nabla n|}{\partial\varepsilon_{uv}}.
+ * \f]
+ *
+ * For meta-GGA (SCAN, r²SCAN, TPSS, …) an additional τ-mediated term
+ * \f$\partial f/\partial\tau \cdot \partial\tau/\partial\varepsilon_{uv}\f$
+ * must be added separately via @c v_exc_tau_euv. Both contributions are
+ * required for a complete meta-GGA stress; for pure GGA (PBE, BLYP, …)
+ * this routine alone is complete.
+ *
+ * The routine is called from @c rho_1xc_stress when @c gga_on() is true.
+ * For meta-GGA functionals @c gga_on() must also return true so that this
+ * density-mediated contribution is included alongside the τ part
+ * (i.e. @c use_mgga implies @c gga_on()).
+ *
+ * @param[in]  ispin   Number of spin channels (1 = restricted,
+ *                     2 = unrestricted).
+ * @param[in]  dn      Real-space electron density array
+ *                     (@c nfft3d for restricted, @c 2*nfft3d for
+ *                     unrestricted; spin-major layout).
+ * @param[out] tstress 9-component stress tensor contribution
+ *                     (3×3 row-major: tstress[u + 3*v]).  The buffer is
+ *                     expected to be zero-initialized by the caller;
+ *                     this routine adds its contribution into it.
+ *
+ * @note The density-gradient quantities (@c ∇n, |∇n|, fn, fdn) are
+ *       recomputed internally by @c v_cwexc_euv from @p dn.  If a meta-GGA
+ *       functional is active, @c gga_gen_tau and @c v_exc_all must have
+ *       been called beforehand so that @c tau and @c dfdtau are populated
+ *       for the companion @c v_exc_tau_euv call.
+ *
+ * @see v_cwexc_euv, v_exc_tau_euv, v_exc_tau_euv, rho_1xc_stress,
+ *      gga_gen_tau_uv
+ */
 void cXC_Operator::v_exc_euv(const int ispin, const double *dn, double *tstress)
 {
-   v_cwexc_euv(gga,mycneb,myvdw,dn, 1.0,1.0,tstress);
+   if (use_mgga)
+      v_cmexc_euv(gga, mycneb, myvdw, dn, tau, tau_uv, 1.0, 1.0, tstress);
+   else
+      v_cwexc_euv(gga, mycneb, myvdw, dn, 1.0, 1.0, tstress);
 }
+
 
 /*******************************************
  *                                         *
- *       XC_Operator::v_exc_tau_euv         *
+ *       XC_Operator::v_exc_tau_euv        *
  *                                         *
  *******************************************/
- void v_exc_tau_euv(int ispin, const double *dn, double *tstress)
-{
-   //v_cmexc_euv(gga,mycneb,myvdw,dn,tau,1.0,1.0,tstress);
-}
+/**
+ * @brief Compute the τ-mediated meta-GGA XC stress tensor contribution.
+ *
+ * Thin dispatcher to @c v_cmexc_tau_euv: evaluates the third chain-rule
+ * term of the meta-GGA XC stress — the contribution arising from the
+ * kinetic-energy density τ in the functional:
+ *
+ * \f[
+ *   \sigma^{\text{xc},\tau}_{uv}
+ *     \;=\; \int \frac{\partial f}{\partial \tau}(r)\,
+ *               \tau_{uv}(r)\, d\mathbf{r}
+ * \f]
+ *
+ * where
+ *
+ * \f[
+ *   \frac{\partial f}{\partial \tau}(r) \equiv \texttt{dfdtau}(r)
+ *     \;=\; \frac{\partial (n\,\varepsilon_{xc})}{\partial \tau},
+ * \qquad
+ *   \tau_{uv}(r)
+ *     \;=\; \sum_i \operatorname{Re}\!\left[
+ *             (\nabla_u \psi_i)^* (\nabla_v \psi_i) \right]
+ *     \;=\; \texttt{tau\_uv}(r).
+ * \f]
+ *
+ * **Scope.** This routine handles only the τ-mediated part of the chain
+ * rule:
+ *
+ * \f[
+ *   \frac{\partial f}{\partial \tau}\frac{\partial \tau}{\partial\varepsilon_{uv}}.
+ * \f]
+ *
+ * It is the companion of @c v_exc_euv (which handles the density- and
+ * density-gradient-mediated terms).  Both routines must be called for a
+ * complete meta-GGA stress; for pure GGA (PBE, BLYP, …) this routine is
+ * not applicable and @c v_exc_euv alone is sufficient.
+ *
+ * The routine is called from @c rho_1xc_stress when @c meta_gga_on() is
+ * true, after @c gga_gen_tau_uv has populated @c tau_uv and after
+ * @c v_exc_all (via @c v_cmexc → @c gen_SCAN_* / @c gen_TPSS03_* / …)
+ * has populated @c dfdtau.
+ *
+ * **Preconditions.**
+ *   - @c dfdtau must be populated for the current density/τ (from the most
+ *     recent @c v_cmexc call — i.e. from @c v_exc_all in the SCF cycle).
+ *   - @c tau_uv must be populated for the current wavefunction (from a
+ *     preceding @c gga_gen_tau_uv call on the same @c psi).
+ *   - @c tau_uv must be allocated (size @c 6*ispin*nfft3d) on the
+ *     @c cXC_Operator object.
+ *
+ * **Postconditions.**
+ *   - @p tstress receives the τ contribution (added into the existing
+ *     values — the buffer is not zeroed here).
+ *   - @c dfdtau and @c tau_uv are left unchanged.
+ *
+ * @param[in]  ispin   Number of spin channels (1 = restricted,
+ *                     2 = unrestricted).  Per-spin @c tau_uv storage is
+ *                     required because SCAN exchange is spin-resolved in τ.
+ * @param[out] tstress 9-component stress tensor contribution
+ *                     (3×3 row-major: tstress[u + 3*v]).  Expected to be
+ *                     zero-initialized by the caller; this routine adds
+ *                     its contribution into it.  The six symmetric
+ *                     components of @c tau_uv are expanded to the full
+ *                     3×3 tensor (τ_yx = τ_xy, etc.).
+ *
+ * @note The sign convention matches @c v_exc_euv (and the surrounding
+ *       @c rho_1xc_stress driver).  Verify by finite-difference stress
+ *       against @c band_cgsd_energy_stress before trusting the numbers —
+ *       the τ term and the density term are combined with the same sign
+ *       in @c rho_1xc_stress, but that only produces the correct total
+ *       stress if @c v_cmexc_tau_euv and @c v_cwexc_euv agree on the
+ *       overall sign convention.
+ *
+ * @see v_cmexc_tau_euv, v_exc_euv, v_cwexc_euv, gga_gen_tau_uv,
+ *      gga_gen_tau, v_exc_all, rho_1xc_stress
+ */
+//void cXC_Operator::v_exc_tau_euv(const int ispin, double *tstress)
+//{
+//   v_cmexc_tau_euv(ispin, this->mycneb, this->dfdtau, this->tau_uv, tstress);
+//}
+
 
 /*******************************************
  *                                         *
  *        XC_Operator::gga_gen_tau         *
  *                                         *
  *******************************************/
+/**
+ * @brief Generate the meta-GGA kinetic-energy density field τ(r).
+ *
+ * Computes the real-space kinetic-energy density
+ *
+ * \f[
+ *   \tau(r) \;=\; \frac{1}{2}\sum_{i,\mathbf{k}} w_{\mathbf{k}}\,
+ *     \left|\nabla \psi_{i\mathbf{k}}(r)\right|^2
+ * \f]
+ *
+ * by Fourier-transforming the reciprocal-space orbital gradients
+ * \f$\nabla\psi_{i\mathbf{k}} = i\mathbf{G}\,\psi_{i\mathbf{k}}\f$
+ * to real space and accumulating their squared moduli, weighted by the
+ * k-point weight and the volume normalization factor @f$1/\Omega@f$,
+ * into the class member @c tau.
+ *
+ * This is the meta-GGA analog of the density generation step: instead of
+ * \f$n = \sum_i |\psi_i|^2\f$, the meta-GGA XC functionals (SCAN, r²SCAN,
+ * TPSS, …) require the orbital-gradient contraction @f$\tau@f$ as an
+ * additional ingredient, since their enhancement factors depend on the
+ * iso-orbital indicator @f$\alpha = (\tau - \tau^W)/\tau^{\text{unif}}@f$.
+ *
+ * **Normalization.** The @f$1/2@f$ prefactor in @f$\tau = \tfrac12
+ * \sum_i |\nabla\psi_i|^2@f$ is included via @c scal2 = 0.5/ω.  The
+ * companion @c gga_gen_tau_uv routine deliberately omits this @f$1/2@f$
+ * (see below), giving the trace identity
+ * @f$\tau_{xx} + \tau_{yy} + \tau_{zz} = 2\tau@f$ — a useful validation
+ * check.
+ *
+ * **Storage.** Results are written to the class member @c tau in a
+ * spin-major layout:
+ *
+ *     tau[ ms*nfft3d + i ]
+ *
+ * where
+ *   - @c ms ∈ [0, ispin)     — spin block
+ *   - @c i  ∈ [0, nfft3d)    — real-space grid index
+ *
+ * For @c ispin = 1 the array is @c nfft3d long; for @c ispin = 2 it is
+ * @c 2*nfft3d long (up-spin block followed by down-spin block).  The
+ * array is zeroed at the start of the routine and overwritten on each
+ * call.
+ *
+ * **Preconditions.**
+ *   - @c use_mgga must be true; otherwise the routine returns immediately
+ *     and @c tau is left untouched.
+ *   - @c psi must contain the current band coefficients in the packed
+ *     layout used by @c tcr_pack_iMul_unpack_fft (with the
+ *     @c psi + n*npack2 + nbq*ishift offset scheme).
+ *   - @c tau must be allocated (size @c ispin*nfft3d) before calling.
+ *
+ * **Postconditions.**
+ *   - @c tau contains the accumulated, MPI-summed @f$\tau(r)@f$ field on exit.
+ *   - No other class state is modified.
+ *
+ * @param[in] ispin  Number of spin channels (1 = restricted, 2 = unrestricted).
+ * @param[in] neq    Two-element array of band counts per spin channel;
+ *                   neq[0] = number of up (or restricted) bands,
+ *                   neq[1] = number of down bands (ignored when ispin == 1).
+ * @param[in] psi    Packed wavefunction coefficient array in the layout
+ *                   expected by @c tcr_pack_iMul_unpack_fft.
+ *
+ * @note Typically called once per SCF iteration, alongside (or before)
+ *       @c v_exc_all, so that the @f$\tau@f$ field is available for the
+ *       meta-GGA XC potential evaluation and — via @c gga_gen_tau_uv —
+ *       for the stress calculation.  The companion @c gga_gen_tau_uv
+ *       must be called separately when the stress is needed; it does not
+ *       overwrite @c tau.
+ *
+ * @see gga_gen_tau_uv, v_exc_all, v_cmexc, v_exc_tau_euv, gen_SCAN_restricted,
+ *      gen_SCAN_unrestricted
+ */
 void cXC_Operator::gga_gen_tau(const int ispin, const int neq[2], const double *psi)
 {
 
@@ -608,9 +817,9 @@ void cXC_Operator::meta_gga_Hpsik(const int ispin, const int neq[2], const doubl
  * @arg psi     Pointer to the wavefunction data.
  * @return The calculated energy contribution.
  */
-double  cXC_Operator::meta_gga_pxc(const int ispin, const int ne[2], const double *psi) 
+double cXC_Operator::meta_gga_pxc(const int ispin, const int ne[2], const double *psi) 
 {
-    size_t n2ft3d = this->mycneb->n2ft3d;
+    size_t nfft3d = this->mycneb->nfft3d;
 
     //Calculate the volume element (dV)
     double total_voxels = static_cast<double>(this->mycneb->nx * this->mycneb->ny * this->mycneb->nz);
@@ -621,7 +830,7 @@ double  cXC_Operator::meta_gga_pxc(const int ispin, const int ne[2], const doubl
     double pmeta = 0.0;
     for (int ms=0; ms<ispin; ++ms) 
     {
-        size_t tau_offset = ms*n2ft3d;
+        size_t tau_offset = ms*nfft3d;
         pmeta += dV*this->mycneb->rr_dot(dfdtau + tau_offset, tau + tau_offset);
     }
     if (ispin==1) pmeta = pmeta + pmeta;

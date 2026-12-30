@@ -1574,23 +1574,19 @@ public:
       
       auto myxc = myelectron->get_myxc();
 
-      if (myxc->gga_on())
-      {  
+      // gga density part: fn·∂n/∂ε + fdn·∂|∇n|/∂ε
+      // and optionally mgga τ part: dfdtau·τ_uv
+      if (myxc->gga_on() || myxc->meta_gga_on())
+      {
          double tstress2[9] = {0};
-         myxc->v_exc_euv(ispin,rho1_all,tstress2);
-   
-         for (auto uv=0; uv<9; ++uv)
+         if (myxc->meta_gga_on())
+            myxc->gga_gen_tau_uv(ispin, mygrid->neq, psi1);
+
+         myxc->v_exc_euv(ispin, rho1_all, tstress2);
+         for (auto uv = 0; uv < 9; ++uv)
             tstress[uv] += tstress2[uv];
       }
 
-      if (myxc->meta_gga_on())
-      {
-         double tstress2[9] = {0};
-         //myxc->v_exc_tau_euv(ispin,rho1_all,psi1,occ1,tstress2);
-   
-         for (auto uv=0; uv<9; ++uv)
-            tstress[uv] += tstress2[uv];
-      }
    }  
 
    /*******************************************
