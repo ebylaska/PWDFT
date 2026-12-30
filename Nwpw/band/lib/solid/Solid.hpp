@@ -1580,7 +1580,10 @@ public:
       {
          double tstress2[9] = {0};
          if (myxc->meta_gga_on())
+         {
+            myxc->gga_gen_tau(ispin, mygrid->neq, psi1);
             myxc->gga_gen_tau_uv(ispin, mygrid->neq, psi1);
+         }
 
          myxc->v_exc_euv(ispin, rho1_all, tstress2);
          for (auto uv = 0; uv < 9; ++uv)
