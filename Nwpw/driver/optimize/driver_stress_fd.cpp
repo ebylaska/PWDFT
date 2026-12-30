@@ -354,6 +354,21 @@ int driver_stress_fd(MPI_Comm comm_world0,
    constexpr double fd_delta = 1.0e-3;
    double  fd_stress[9];
 
+   // Per-component FD stress: [energy_index][lattice_index]
+   // Energy indices from gen_all_energies:
+   //   0:total  2:hartree  3:xc  4:ewald  5:kinetic  6:local  7:nonlocal
+   //   1:band (mixed)  8:2*hartree  9:pxc (double-counting) — skip
+   constexpr int E_TOTAL   = 0;
+   constexpr int E_HARTR   = 2;
+   constexpr int E_XC      = 3;
+   constexpr int E_EWALD   = 4;
+   constexpr int E_KINETIC = 5;
+   constexpr int E_LOCAL   = 6;
+   constexpr int E_NONLOC  = 7;
+   constexpr int N_E       = 8;   // need up to index 7
+
+   double fd_comp[N_E][9] = {{0.0}};
+
    for (int iv = 0; iv < 3; ++iv)
    for (int jv = 0; jv < 3; ++jv)
    {
@@ -373,6 +388,15 @@ int driver_stress_fd(MPI_Comm comm_world0,
       const double ep = rp.at("energy").get<double>();
       const double em = rm.at("energy").get<double>();
       fd_stress[3*iv + jv] = (ep - em) / (2.0 * fd_delta);
+
+      // Per-component FD — extract whole array once, then index
+      if (rp.contains("energies") && rm.contains("energies")) {
+         auto ep_e = rp.at("energies").get<std::vector<double>>();
+         auto em_e = rm.at("energies").get<std::vector<double>>();
+         const int n = std::min((int)ep_e.size(), N_E);
+         for (int c = 0; c < n; ++c)
+            fd_comp[c][3*iv + jv] = (ep_e[c] - em_e[c]) / (2.0 * fd_delta);
+      }
    }
 
    // --- Symmetrize the FD stress ---
@@ -412,7 +436,6 @@ int driver_stress_fd(MPI_Comm comm_world0,
    // --- Print the FD-vs-analytic comparison ---
    if (oprint)
    {
-
       auto print_tensor = [&](const char* label, const double* T) {
          coutput << tag << " " << label << ":\n";
          coutput << tag << "   ( "
@@ -444,6 +467,25 @@ int driver_stress_fd(MPI_Comm comm_world0,
       print_tensor("FD stress (raw)",     fd_stress);
       print_tensor("Analytic stress_sym", stress_sym_analytic);
       print_tensor("Analytic stress raw", stress_analytic);
+
+      // Per-component FD stress (in Ha/bohr — same units as the analytic
+      // stress printed by band_cgsd_energy_stress, "au" label).
+      // E[] index → component (from gen_all_energies):
+      //   0:total  1:band(mixed)  2:hartree  3:xc  4:ewald
+      //   5:kinetic  6:local  7:nonlocal
+      const char* fd_labels[8] = { "total", "band (mixed)", "hartree", "xc", "ewald", "kinetic", "local", "nonlocal" };
+
+      coutput << tag << "==============================================\n"
+              << tag << " PER-COMPONENT FD STRESS (Ha/bohr)\n"
+              << tag << "==============================================\n";
+
+      for (int c=2; c<8; ++c)
+      {
+         std::string label = "FD " + std::string(fd_labels[c])
+                           + " (E[" + std::to_string(c) + "])";
+         print_tensor(label.c_str(), fd_comp[c]);
+      }
+
    }
 
    return 0;
