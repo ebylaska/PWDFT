@@ -598,7 +598,7 @@ void v_cmexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,
       mycneb->c_pack(0, grz);
 
       // W matrix (mirror v_cwexc_euv)
-      for (size_t u = 0; u < 3; ++u)
+      for (size_t u=0; u<3; ++u)
       {
          mycneb->tcc_pack_iMul(0, mycneb->Gpackxyz(0,u), grx, agr);
          W[u]   = mycneb->cc_pack_dot(0, rhog, agr) * omega;
@@ -611,13 +611,14 @@ void v_cmexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,
       }
 
       // τ contribution: ×2 for restricted (τ_total = 2·τ_up)
-      for (int c = 0; c < 6; ++c)
+      for (int c=0; c<6; ++c)
       {
          const double *tuvc = tau_uv + c * nfft3d;
          double acc = 0.0;
-         for (size_t i = 0; i < nfft3d; ++i)
+         for (size_t i=0; i<nfft3d; ++i)
             acc += dfdtau[i] * tuvc[i];
-         s_tau[c] = 2.0 * dv * acc;
+         s_tau[c] = 2.0*dv*acc;
+         //s_tau[c] = dv * acc;
       }
    }
 
@@ -778,9 +779,10 @@ void v_cmexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,
       for (size_t u = 0; u < 3; ++u)
       {
          stress[u+3*v] = 0.0;
-         for (size_t ss = 0; ss < 3; ++ss)
+         for (size_t ss=0; ss<3; ++ss)
             stress[u+3*v] += W[u+3*ss] * hm[ss+3*v];
       }
+   
 
    stress[0] += s_tau[0];   // xx
    stress[4] += s_tau[1];   // yy

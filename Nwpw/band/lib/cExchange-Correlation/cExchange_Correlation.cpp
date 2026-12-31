@@ -327,7 +327,7 @@ void cXC_Operator::v_exc_euv(const int ispin, const double *dn, double *tstress)
 {
    if (use_mgga)
       v_cmexc_euv(gga, mycneb, myvdw, dn, tau, tau_uv, 1.0, 1.0, tstress);
-   else
+   else if (use_gga)
       v_cwexc_euv(gga, mycneb, myvdw, dn, 1.0, 1.0, tstress);
 }
 
