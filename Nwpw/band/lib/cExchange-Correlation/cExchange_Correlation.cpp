@@ -329,94 +329,11 @@ void cXC_Operator::v_exc_euv(const int ispin, const double *dn, double *tstress)
       v_cmexc_euv(gga, mycneb, myvdw, dn, tau, tau_uv, 1.0, 1.0, tstress);
    else if (use_gga)
       v_cwexc_euv(gga, mycneb, myvdw, dn, 1.0, 1.0, tstress);
+
+      //v_cwexc_euv(gga, mycneb, myvdw, dn, 1.0, 1.0, tstress);
+      //v_cmexc_euv(gga, mycneb, myvdw, dn, tau, tau_uv, 1.0, 1.0, tstress);
 }
 
-
-/*******************************************
- *                                         *
- *       XC_Operator::v_exc_tau_euv        *
- *                                         *
- *******************************************/
-/**
- * @brief Compute the τ-mediated meta-GGA XC stress tensor contribution.
- *
- * Thin dispatcher to @c v_cmexc_tau_euv: evaluates the third chain-rule
- * term of the meta-GGA XC stress — the contribution arising from the
- * kinetic-energy density τ in the functional:
- *
- * \f[
- *   \sigma^{\text{xc},\tau}_{uv}
- *     \;=\; \int \frac{\partial f}{\partial \tau}(r)\,
- *               \tau_{uv}(r)\, d\mathbf{r}
- * \f]
- *
- * where
- *
- * \f[
- *   \frac{\partial f}{\partial \tau}(r) \equiv \texttt{dfdtau}(r)
- *     \;=\; \frac{\partial (n\,\varepsilon_{xc})}{\partial \tau},
- * \qquad
- *   \tau_{uv}(r)
- *     \;=\; \sum_i \operatorname{Re}\!\left[
- *             (\nabla_u \psi_i)^* (\nabla_v \psi_i) \right]
- *     \;=\; \texttt{tau\_uv}(r).
- * \f]
- *
- * **Scope.** This routine handles only the τ-mediated part of the chain
- * rule:
- *
- * \f[
- *   \frac{\partial f}{\partial \tau}\frac{\partial \tau}{\partial\varepsilon_{uv}}.
- * \f]
- *
- * It is the companion of @c v_exc_euv (which handles the density- and
- * density-gradient-mediated terms).  Both routines must be called for a
- * complete meta-GGA stress; for pure GGA (PBE, BLYP, …) this routine is
- * not applicable and @c v_exc_euv alone is sufficient.
- *
- * The routine is called from @c rho_1xc_stress when @c meta_gga_on() is
- * true, after @c gga_gen_tau_uv has populated @c tau_uv and after
- * @c v_exc_all (via @c v_cmexc → @c gen_SCAN_* / @c gen_TPSS03_* / …)
- * has populated @c dfdtau.
- *
- * **Preconditions.**
- *   - @c dfdtau must be populated for the current density/τ (from the most
- *     recent @c v_cmexc call — i.e. from @c v_exc_all in the SCF cycle).
- *   - @c tau_uv must be populated for the current wavefunction (from a
- *     preceding @c gga_gen_tau_uv call on the same @c psi).
- *   - @c tau_uv must be allocated (size @c 6*ispin*nfft3d) on the
- *     @c cXC_Operator object.
- *
- * **Postconditions.**
- *   - @p tstress receives the τ contribution (added into the existing
- *     values — the buffer is not zeroed here).
- *   - @c dfdtau and @c tau_uv are left unchanged.
- *
- * @param[in]  ispin   Number of spin channels (1 = restricted,
- *                     2 = unrestricted).  Per-spin @c tau_uv storage is
- *                     required because SCAN exchange is spin-resolved in τ.
- * @param[out] tstress 9-component stress tensor contribution
- *                     (3×3 row-major: tstress[u + 3*v]).  Expected to be
- *                     zero-initialized by the caller; this routine adds
- *                     its contribution into it.  The six symmetric
- *                     components of @c tau_uv are expanded to the full
- *                     3×3 tensor (τ_yx = τ_xy, etc.).
- *
- * @note The sign convention matches @c v_exc_euv (and the surrounding
- *       @c rho_1xc_stress driver).  Verify by finite-difference stress
- *       against @c band_cgsd_energy_stress before trusting the numbers —
- *       the τ term and the density term are combined with the same sign
- *       in @c rho_1xc_stress, but that only produces the correct total
- *       stress if @c v_cmexc_tau_euv and @c v_cwexc_euv agree on the
- *       overall sign convention.
- *
- * @see v_cmexc_tau_euv, v_exc_euv, v_cwexc_euv, gga_gen_tau_uv,
- *      gga_gen_tau, v_exc_all, rho_1xc_stress
- */
-//void cXC_Operator::v_exc_tau_euv(const int ispin, double *tstress)
-//{
-//   v_cmexc_tau_euv(ispin, this->mycneb, this->dfdtau, this->tau_uv, tstress);
-//}
 
 
 /*******************************************
@@ -570,7 +487,7 @@ void cXC_Operator::gga_gen_tau(const int ispin, const int neq[2], const double *
 
 /*******************************************
  *                                         *
- *        XC_Operator::gga_gen_tau_uv      *
+ *        XC_Operator::gga_gen_tau_uv_old  *
  *                                         *
  *******************************************/
 /**
@@ -661,7 +578,7 @@ void cXC_Operator::gga_gen_tau(const int ispin, const int neq[2], const double *
  *
  * @see gga_gen_tau, v_exc_all, v_exc_tau_euv, c3db::cr_addsqr, c3db::cr_addmul
  */
-void cXC_Operator::gga_gen_tau_uv(const int ispin, const int neq[2], const double *psi)
+void cXC_Operator::gga_gen_tau_uv_old(const int ispin, const int neq[2], const double *psi)
 {
     if (!this->use_mgga) {
         return;
@@ -729,6 +646,311 @@ void cXC_Operator::gga_gen_tau_uv(const int ispin, const int neq[2], const doubl
 
     // Sum across ranks — same pattern as gga_gen_tau
     this->mycneb->c3db::parall->Vector_SumAll(2, nbrillq*ispin*6*nfft3d, tau_uv);
+
+    // After gga_gen_tau and gga_gen_tau_uv on the same psi:
+   double max_diff = 0.0;
+   for (int i = 0; i < nfft3d; ++i) 
+   {
+      double tr = tau_uv[0*nfft3d + i] + tau_uv[1*nfft3d + i] + tau_uv[2*nfft3d + i];
+      double expected = 2.0 * tau[i];
+      max_diff = std::max(max_diff, std::abs(tr - expected));
+   }
+   std::cout << " trace(τ_uv) - 2τ: max = " << max_diff << "\n";
+}
+
+/*******************************************
+ *                                         *
+ *        XC_Operator::gga_gen_tau_uv      *
+ *                                         *
+ *******************************************/
+/**
+ * @brief Generate the meta-GGA kinetic-energy-stress tensor τ_uv(r)
+ *        in the ∂τ/∂A convention (matching the W·hm stress term).
+ *
+ * Computes the real-space lattice-derivative tensor
+ *
+ * \f[
+ *   \tau_{uv}^{A}(r) \;=\; \frac{\partial \tau(r)}{\partial A_{uv}}
+ *     \;=\; \sum_{k} \frac{\partial \tau}{\partial \varepsilon_{kv}}
+ *             \, (A^{-1})_{ku}
+ * \f]
+ *
+ * where \f$A\f$ is the direct-lattice matrix, \f$A^{-1}\f$ its inverse,
+ * and \f$\partial\tau/\partial\varepsilon_{kv} = -\tau_{kv}(r)\f$ with
+ * \f$\tau_{kv} = \sum_i \operatorname{Re}[(\nabla_k\psi_i)^*(\nabla_v\psi_i)]\f$
+ * the dimensionless-strain derivative.
+ *
+ * The final `tau_uv` therefore has units of ∂τ/∂A (bohr⁻⁶) rather than
+ * ∂τ/∂ε (bohr⁻⁵), so that the τ contribution to the stress,
+ *
+ * \f[
+ *   \sigma^{\tau}_{uv} = \int \frac{\partial f}{\partial \tau}(r)\,
+ *     \tau_{uv}^{A}(r)\, dr,
+ * \f]
+ *
+ * matches the ∂E/∂A convention already validated for PBE (via W·hm).
+ *
+ * For a cubic lattice, A^{-1} = (1/a) I, so all six symmetric components
+ * are simply divided by the lattice constant a. For a general lattice,
+ * the conversion is a 6-to-6 matrix operation across components.
+ *
+ * **Trace check.** On the pre-conversion ∂τ/∂ε field:
+ *   τ_xx + τ_yy + τ_zz = 2τ.
+ * After the /a conversion the trace becomes 2τ/a (cubic).
+ *
+ * @param[in] ispin  Number of spin channels.
+ * @param[in] neq    Band counts per spin channel.
+ * @param[in] psi    Packed wavefunction coefficients (same layout as gga_gen_tau).
+ *
+ * @see gga_gen_tau, v_exc_all, v_exc_tau_euv, c3db::cr_addsqr, c3db::cr_addmul
+ */
+void cXC_Operator::gga_gen_tau_uv(const int ispin, const int neq[2], const double *psi)
+{
+    if (!this->use_mgga) {
+        return;
+    }
+
+    int n1[2] = {0, 0};
+    int n2[2] = {neq[0], neq[0] + neq[1]};
+
+    // ∂τ/∂ε normalization: no ½ (trace = 2τ)
+    double scal = 1.0 / this->mycneb->lattice->omega();
+
+    size_t npack2  = 2*this->mycneb->CGrid::npack1_max();
+    size_t nfft3d  = this->mycneb->nfft3d;
+    size_t n2ft3d  = this->mycneb->n2ft3d;
+    int    nbrillq = this->mycneb->nbrillq;
+    int    ishift  = (neq[0]+neq[1])*npack2;
+
+    std::vector<double> gx(n2ft3d, 0.0);
+    std::vector<double> gy(n2ft3d, 0.0);
+    std::vector<double> gz(n2ft3d, 0.0);
+
+    // Zero the 6 symmetric components × ispin
+    this->mycneb->r_nzero(6*ispin, tau_uv);
+
+    for (int nbq = 0; nbq < nbrillq; ++nbq)
+    {
+        double weight = this->mycneb->pbrill_weight(nbq);
+        int nbq1 = nbq + 1;
+
+        for (int ms = 0; ms < ispin; ++ms)
+        {
+            size_t tau_uv_off = ms * 6 * nfft3d;
+
+            for (int n = n1[ms]; n < n2[ms]; ++n)
+            {
+                const double *psi_n = psi + n*npack2 + nbq*ishift;
+
+                this->mycneb->tcr_pack_iMul_unpack_fft(nbq1, this->mycneb->Gpackxyz(nbq1, 0), psi_n, gx.data());
+                this->mycneb->tcr_pack_iMul_unpack_fft(nbq1, this->mycneb->Gpackxyz(nbq1, 1), psi_n, gy.data());
+                this->mycneb->tcr_pack_iMul_unpack_fft(nbq1, this->mycneb->Gpackxyz(nbq1, 2), psi_n, gz.data());
+
+                // ∂τ/∂ε cross-products: τ_uv = Re((∇_u ψ)^* · ∇_v ψ)
+                this->mycneb->cr_addmul(gx.data(), gx.data(), tau_uv + tau_uv_off + 0*nfft3d); // xx
+                this->mycneb->cr_addmul(gy.data(), gy.data(), tau_uv + tau_uv_off + 1*nfft3d); // yy
+                this->mycneb->cr_addmul(gz.data(), gz.data(), tau_uv + tau_uv_off + 2*nfft3d); // zz
+                this->mycneb->cr_addmul(gx.data(), gy.data(), tau_uv + tau_uv_off + 3*nfft3d); // xy
+                this->mycneb->cr_addmul(gx.data(), gz.data(), tau_uv + tau_uv_off + 4*nfft3d); // xz
+                this->mycneb->cr_addmul(gy.data(), gz.data(), tau_uv + tau_uv_off + 5*nfft3d); // yz
+            }
+
+            for (int c = 0; c < 6; ++c)
+                this->mycneb->r_SMul(weight*scal, tau_uv + tau_uv_off + c*nfft3d);
+        }
+    }
+
+    // Sum across ranks
+    this->mycneb->c3db::parall->Vector_SumAll(2, nbrillq*ispin*6*nfft3d, tau_uv);
+
+    // ─────────────────────────────────────────────────────────────────
+    // Trace check on the ∂τ/∂ε field (before A^{-1} conversion)
+    // ─────────────────────────────────────────────────────────────────
+    /*
+    if (ispin == 1) {
+        double max_diff = 0.0;
+        for (size_t i = 0; i < nfft3d; ++i) {
+            double tr = tau_uv[0*nfft3d + i]
+                      + tau_uv[1*nfft3d + i]
+                      + tau_uv[2*nfft3d + i];
+            max_diff = std::max(max_diff, std::abs(tr - 2.0*tau[i]));
+        }
+        std::cout << " trace(tau_uv) - 2tau [d/deps]: max = " << max_diff << "\n";
+    }
+    */
+
+    // ─────────────────────────────────────────────────────────────────
+    // Convert ∂τ/∂ε → ∂τ/∂A using A^{-1}
+    //
+    //   ∂τ/∂A_uv = Σ_k (∂τ/∂ε_kv) · (A^{-1})_{ku}
+    //
+    // For diagonal A (cubic/orthorhombic): A^{-1} = diag(1/a,1/b,1/c),
+    // so ∂τ/∂A_xx = τ_xx/a, ∂τ/∂A_yy = τ_yy/b, ∂τ/∂A_zz = τ_zz/c,
+    // ∂τ/∂A_xy = τ_xy/a, ∂τ/∂A_xz = τ_xz/a, ∂τ/∂A_yz = τ_yz/b.
+    //
+    // For cubic (a=b=c): simply divide all six components by a.
+    // For general A: 6→6 matrix multiply across components.
+    // ─────────────────────────────────────────────────────────────────
+
+    // Get direct lattice unita (9 elements, row-major: unita[3*i+j] = A_ij)
+    double A[9];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            A[3*i+j] = this->mycneb->lattice->unita(i,j);
+
+    // Compute A^{-1} (cofactor method, 3×3)
+    double Ainv[9];
+    double det = A[0]*(A[4]*A[8] - A[5]*A[7])
+               - A[1]*(A[3]*A[8] - A[5]*A[6])
+               + A[2]*(A[3]*A[7] - A[4]*A[6]);
+    double invdet = 1.0 / det;
+
+    Ainv[0] =  (A[4]*A[8] - A[5]*A[7]) * invdet;
+    Ainv[1] = -(A[1]*A[8] - A[2]*A[7]) * invdet;
+    Ainv[2] =  (A[1]*A[5] - A[2]*A[4]) * invdet;
+    Ainv[3] = -(A[3]*A[8] - A[5]*A[6]) * invdet;
+    Ainv[4] =  (A[0]*A[8] - A[2]*A[6]) * invdet;
+    Ainv[5] = -(A[0]*A[5] - A[2]*A[3]) * invdet;
+    Ainv[6] =  (A[3]*A[7] - A[4]*A[6]) * invdet;
+    Ainv[7] = -(A[0]*A[7] - A[1]*A[6]) * invdet;
+    Ainv[8] =  (A[0]*A[4] - A[1]*A[3]) * invdet;
+
+    // Check if A^{-1} is diagonal (cubic / orthorhombic)
+    bool is_diagonal = (std::abs(Ainv[1]) < 1e-10)
+                    && (std::abs(Ainv[2]) < 1e-10)
+                    && (std::abs(Ainv[3]) < 1e-10)
+                    && (std::abs(Ainv[5]) < 1e-10)
+                    && (std::abs(Ainv[6]) < 1e-10)
+                    && (std::abs(Ainv[7]) < 1e-10);
+
+    if (is_diagonal) {
+        // Diagonal A^{-1}: per-component scalar multiply
+        //   c=0 (xx): Ainv[0] = 1/a
+        //   c=1 (yy): Ainv[4] = 1/b
+        //   c=2 (zz): Ainv[8] = 1/c
+        //   c=3 (xy): Ainv[0] = 1/a (k=x row, v=y column)
+        //   c=4 (xz): Ainv[0] = 1/a
+        //   c=5 (yz): Ainv[4] = 1/b
+        for (int ms = 0; ms < ispin; ++ms) {
+            size_t off = ms * 6 * nfft3d;
+            this->mycneb->r_SMul(Ainv[0], tau_uv + off + 0*nfft3d); // xx / a
+            this->mycneb->r_SMul(Ainv[4], tau_uv + off + 1*nfft3d); // yy / b
+            this->mycneb->r_SMul(Ainv[8], tau_uv + off + 2*nfft3d); // zz / c
+            this->mycneb->r_SMul(Ainv[0], tau_uv + off + 3*nfft3d); // xy / a
+            this->mycneb->r_SMul(Ainv[0], tau_uv + off + 4*nfft3d); // xz / a
+            this->mycneb->r_SMul(Ainv[4], tau_uv + off + 5*nfft3d); // yz / b
+        }
+    } else {
+        // General A^{-1}: 6→6 matrix multiply across components.
+        //
+        //  ∂τ/∂A_uv = Σ_k (∂τ/∂ε_kv) · Ainv_{ku}
+        //
+        // Symmetric ∂τ/∂ε storage: the 6 components map to the full 9 tensor via
+        //   ε_xx, ε_yy, ε_zz, ε_xy, ε_xz, ε_yz  (off-diagonals symmetric)
+        // Full 9-tensor (in the standard row-major order with symmetric fill):
+        //   e[0]=xx  e[1]=xy  e[2]=xz
+        //   e[3]=yx  e[4]=yy  e[5]=yz
+        //   e[6]=zx  e[7]=zy  e[8]=zz
+        // with e[1]=e[3]=xy, e[2]=e[6]=xz, e[5]=e[7]=yz.
+        //
+        // For each output (u,v) we compute the sum over k of
+        //   (∂τ/∂ε_kv) · Ainv_{ku}
+        // where (∂τ/∂ε_kv) is taken from the full 9-tensor.
+        //
+        // We only fill the upper triangle of the output (6 components),
+        // assuming the input A^{-1} and ∂τ/∂ε are symmetric enough that
+        // ∂τ/∂A ends up symmetric (which it should, since it's a
+        // stress-like tensor).
+
+        // Scratch buffers for the 6 output components per spin
+        std::vector<double> out6(nfft3d);
+
+        for (int ms = 0; ms < ispin; ++ms) {
+            size_t off = ms * 6 * nfft3d;
+
+            const double *txx = tau_uv + off + 0*nfft3d;
+            const double *tyy = tau_uv + off + 1*nfft3d;
+            const double *tzz = tau_uv + off + 2*nfft3d;
+            const double *txy = tau_uv + off + 3*nfft3d;
+            const double *txz = tau_uv + off + 4*nfft3d;
+            const double *tyz = tau_uv + off + 5*nfft3d;
+
+            // Output components (xx, yy, zz, xy, xz, yz) into out6
+            // ∂τ/∂A_xx = τ_xx·Ainv_xx + τ_xy·Ainv_yx + τ_xz·Ainv_zx
+            // ∂τ/∂A_yy = τ_xy·Ainv_xy + τ_yy·Ainv_yy + τ_yz·Ainv_zy
+            // ∂τ/∂A_zz = τ_xz·Ainv_xz + τ_yz·Ainv_yz + τ_zz·Ainv_zz
+            // ∂τ/∂A_xy = τ_xx·Ainv_xy + τ_xy·Ainv_yy + τ_xz·Ainv_zy
+            // ∂τ/∂A_xz = τ_xx·Ainv_xz + τ_xy·Ainv_yz + τ_xz·Ainv_zz
+            // ∂τ/∂A_yz = τ_xy·Ainv_xz + τ_yy·Ainv_yz + τ_yz·Ainv_zz
+            // (using ∂τ/∂ε_{kv} = τ_{kv} and ∂τ/∂ε_{vk} = τ_{kv}, so
+            //  the k-sum picks up whichever symmetric component matches)
+
+            std::fill(out6.begin(), out6.end(), 0.0);
+
+            for (size_t i = 0; i < nfft3d; ++i) {
+                double exx = txx[i], eyy = tyy[i], ezz = tzz[i];
+                double exy = txy[i], exz = txz[i], eyz = tyz[i];
+
+                // Full 9-tensor (row-major)
+                double e[9] = { exx, exy, exz,
+                                exy, eyy, eyz,
+                                exz, eyz, ezz };
+
+                double o[6];
+                // For each output (u,v) in {xx,yy,zz,xy,xz,yz}:
+                for (int c = 0; c < 6; ++c) {
+                    int u, v;
+                    switch (c) {
+                        case 0: u = 0; v = 0; break;
+                        case 1: u = 1; v = 1; break;
+                        case 2: u = 2; v = 2; break;
+                        case 3: u = 0; v = 1; break;
+                        case 4: u = 0; v = 2; break;
+                        case 5: u = 1; v = 2; break;
+                    }
+                    double sum = 0.0;
+                    for (int k = 0; k < 3; ++k) {
+                        // ∂τ/∂ε_{kv} from full 9-tensor: e[3*k + v]
+                        sum += e[3*k + v] * Ainv[3*k + u];
+                    }
+                    o[c] = sum;
+                }
+
+                out6[0*nfft3d + i] = o[0];
+                out6[1*nfft3d + i] = o[1];
+                out6[2*nfft3d + i] = o[2];
+                out6[3*nfft3d + i] = o[3];
+                out6[4*nfft3d + i] = o[4];
+                out6[5*nfft3d + i] = o[5];
+            }
+
+            // Copy back to tau_uv
+            std::memcpy(tau_uv + off + 0*nfft3d, out6.data() + 0*nfft3d, nfft3d*sizeof(double));
+            std::memcpy(tau_uv + off + 1*nfft3d, out6.data() + 1*nfft3d, nfft3d*sizeof(double));
+            std::memcpy(tau_uv + off + 2*nfft3d, out6.data() + 2*nfft3d, nfft3d*sizeof(double));
+            std::memcpy(tau_uv + off + 3*nfft3d, out6.data() + 3*nfft3d, nfft3d*sizeof(double));
+            std::memcpy(tau_uv + off + 4*nfft3d, out6.data() + 4*nfft3d, nfft3d*sizeof(double));
+            std::memcpy(tau_uv + off + 5*nfft3d, out6.data() + 5*nfft3d, nfft3d*sizeof(double));
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // Trace check after conversion (cubic: trace = 2τ/a)
+    // ─────────────────────────────────────────────────────────────────
+    /*
+    if (ispin == 1) {
+        double a_cubic = A[0];  // for cubic
+        double max_diff2 = 0.0;
+        for (size_t i = 0; i < nfft3d; ++i) {
+            double tr = tau_uv[0*nfft3d + i]
+                      + tau_uv[1*nfft3d + i]
+                      + tau_uv[2*nfft3d + i];
+            double expected = 2.0 * tau[i] / a_cubic;
+            max_diff2 = std::max(max_diff2, std::abs(tr - expected));
+        }
+        std::cout << " trace(tau_uv) - 2tau/a [d/dA]: max = " << max_diff2 << "\n";
+    }
+    */
 }
 
 

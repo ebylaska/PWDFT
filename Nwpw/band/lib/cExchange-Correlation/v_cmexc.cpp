@@ -617,8 +617,7 @@ void v_cmexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,
          double acc = 0.0;
          for (size_t i=0; i<nfft3d; ++i)
             acc += dfdtau[i] * tuvc[i];
-         s_tau[c] = 2.0*dv*acc;
-         //s_tau[c] = dv * acc;
+         s_tau[c] = -2.0*dv*acc;
       }
    }
 
@@ -768,7 +767,7 @@ void v_cmexc_euv(const int gga, Cneb *mycneb, cvdw_DF *vdw,
          double acc = 0.0;
          for (size_t i = 0; i < nfft3d; ++i)
             acc += dfdtau[i] * tuv_up[i] + dfdtau[nfft3d + i] * tuv_dn[i];
-         s_tau[c] = dv * acc;
+         s_tau[c] = -1.0 * dv * acc;
       }
    }
 

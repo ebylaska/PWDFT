@@ -74,15 +74,6 @@ static bool adjust_ions(int nion, double *rion, double *unita, double *unita2)
    // --- 1. Convert from real coordinates (unita) to fractional coordinates (b) ---
    // Copy unita (original) into a[9]
    std::memcpy(a, unita, 9*sizeof(double));
-   std::cout << "a=" << a[0] << " " 
-                     << a[1] << " " 
-                     << a[2] << " " 
-                     << a[3] << " " 
-                     << a[4] << " " 
-                     << a[5] << " " 
-                     << a[6] << " " 
-                     << a[7] << " " 
-                     << a[8] << std::endl;
 
    // Calculate cofactor minors (b[0] to b[8] are cofactors, not the inverse directly)
    // This logic is derived from the determinant formula based on a[0]...a[8].
@@ -97,19 +88,8 @@ static bool adjust_ions(int nion, double *rion, double *unita, double *unita2)
    b[7] = a[2]*a[3] - a[0]*a[5];
    b[8] = a[0]*a[4] - a[1]*a[3];
 
-   std::cout << "b=" << b[0] << " " 
-                     << b[1] << " " 
-                     << b[2] << " " 
-                     << b[3] << " " 
-                     << b[4] << " " 
-                     << b[5] << " " 
-                     << b[6] << " " 
-                     << b[7] << " " 
-                     << b[8] << std::endl;
-
    // Calculate Volume = det(A)
    double volume = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
-   std::cout << "volume=" << volume << std::endl;
 
    // Handle singular matrix
    if (std::abs(volume) < 1e-12) 

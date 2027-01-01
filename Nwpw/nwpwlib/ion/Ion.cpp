@@ -535,7 +535,7 @@ Ion::Ion(std::string rtdbstring, Control2 &control)
    //double *rion_sym = fion1; //temporary
    sym_tolerance = (geomjson["symmetry_tolerance"].is_number_float())
                            ? (double) geomjson["symmetry_tolerance"] 
-                           : 0.001;
+                           : 0.005;
 
 
    /*
@@ -2190,7 +2190,7 @@ void Ion::build_symmetry_atom_map(double tol)
         }
 
 
-        for (int a = 0; a < nion; ++a)
+        for (int a=0; a<nion; ++a)
         {
             double xa = rion1[3*a+0];
             double ya = rion1[3*a+1];
@@ -2201,9 +2201,25 @@ void Ion::build_symmetry_atom_map(double tol)
             //double x = R[0][0]*xa + R[0][1]*ya + R[0][2]*za + tx_c;
             //double y = R[1][0]*xa + R[1][1]*ya + R[1][2]*za + ty_c;
             //double z = R[2][0]*xa + R[2][1]*ya + R[2][2]*za + tz_c;
+
             double x = R[0]*xa + R[3]*ya + R[6]*za + tx_c;
             double y = R[1]*xa + R[4]*ya + R[7]*za + ty_c;
             double z = R[2]*xa + R[5]*ya + R[8]*za + tz_c;
+            /*
+
+            // x_frac = A^{-1} · x_cart
+            double xf = inv_sym_unita[0]*xa + inv_sym_unita[3]*ya + inv_sym_unita[6]*za;
+            double yf = inv_sym_unita[1]*xa + inv_sym_unita[4]*ya + inv_sym_unita[7]*za;
+            double zf = inv_sym_unita[2]*xa + inv_sym_unita[5]*ya + inv_sym_unita[8]*za;
+            // x'_frac = R_frac · x_frac + t_frac
+            double xpf = R[0]*xf + R[3]*yf + R[6]*zf + op.t[0];
+            double ypf = R[1]*xf + R[4]*yf + R[7]*zf + op.t[1];
+            double zpf = R[2]*xf + R[5]*yf + R[8]*zf + op.t[2];
+            // x'_cart = A · x'_frac
+            double x = sym_unita[0]*xpf + sym_unita[3]*ypf + sym_unita[6]*zpf;
+            double y = sym_unita[1]*xpf + sym_unita[4]*ypf + sym_unita[7]*zpf;
+            double z = sym_unita[2]*xpf + sym_unita[5]*ypf + sym_unita[8]*zpf;
+            */
 
             int found = -1;
 
@@ -2243,14 +2259,29 @@ void Ion::build_symmetry_atom_map(double tol)
                     found = b;
                     break;
                 }
+
             }
 
-            if (found < 0)
-            {
+            //if (found < 0)
+            //{
+            //    ok = false;
+            //    std::cerr << "Symmetry map failed: op_indx=" << op_indx
+            //              << " atom=" << a << std::endl;
+            //}
+
+            // ← AFTER the b loop, only once per (op, atom)
+            if (found < 0) {
                 ok = false;
-                std::cerr << "Symmetry map failed: op_indx=" << op_indx
-                          << " atom=" << a << std::endl;
+                std::cerr << "Symmetry map failed: op=" << op_indx
+                          << " atom=" << a
+                          << " R=(" << R[0] << "," << R[1] << "," << R[2] << ","
+                          << R[3] << "," << R[4] << "," << R[5] << ","
+                          << R[6] << "," << R[7] << "," << R[8] << ")\n"
+                          << "   t=(" << tx_c << "," << ty_c << "," << tz_c << ")\n"
+                          << "   transformed=(" << x << "," << y << "," << z << ")\n"
+                          << "   tol=" << tol << "  is_crystal=" << is_crystal << "\n";
             }
+
 
             symmetry_atom_map[op_indx][a] = found;
         }

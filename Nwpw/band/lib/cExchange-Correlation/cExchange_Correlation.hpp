@@ -80,6 +80,7 @@ public:
 
 
     void   gga_gen_tau(const int, const int[2], const double *);
+    void   gga_gen_tau_uv_old(const int, const int[2], const double *);
     void   gga_gen_tau_uv(const int, const int[2], const double *);
 
     void   meta_gga_Hpsik(const int, const int[2], const double *, double *);

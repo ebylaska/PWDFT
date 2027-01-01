@@ -1555,6 +1555,13 @@ public:
     */
    void rho_1xc_stress(double *tstress)
    {
+      auto myxc = myelectron->get_myxc();
+      if (myxc->meta_gga_on())
+      {
+         myxc->gga_gen_tau(ispin, mygrid->neq, psi1);
+         myxc->gga_gen_tau_uv(ispin, mygrid->neq, psi1);
+      }
+
       double exc0 = exc();
       double pxc0 = pxc();
 
@@ -1572,7 +1579,6 @@ public:
          tstress[u+3*v] = (exc0-pxc0)*hm[u+3*v];
       }  
       
-      auto myxc = myelectron->get_myxc();
 
       // gga density part: fn·∂n/∂ε + fdn·∂|∇n|/∂ε
       // and optionally mgga τ part: dfdtau·τ_uv
@@ -1586,7 +1592,7 @@ public:
          }
 
          myxc->v_exc_euv(ispin, rho1_all, tstress2);
-         for (auto uv = 0; uv < 9; ++uv)
+         for (auto uv=0; uv<9; ++uv)
             tstress[uv] += tstress2[uv];
       }
 
