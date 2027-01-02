@@ -898,22 +898,23 @@ void cXC_Operator::gga_gen_tau_uv(const int ispin, const int neq[2], const doubl
 
                 double o[6];
                 // For each output (u,v) in {xx,yy,zz,xy,xz,yz}:
-                for (int c = 0; c < 6; ++c) {
-                    int u, v;
-                    switch (c) {
-                        case 0: u = 0; v = 0; break;
-                        case 1: u = 1; v = 1; break;
-                        case 2: u = 2; v = 2; break;
-                        case 3: u = 0; v = 1; break;
-                        case 4: u = 0; v = 2; break;
-                        case 5: u = 1; v = 2; break;
-                    }
-                    double sum = 0.0;
-                    for (int k = 0; k < 3; ++k) {
-                        // ∂τ/∂ε_{kv} from full 9-tensor: e[3*k + v]
-                        sum += e[3*k + v] * Ainv[3*k + u];
-                    }
-                    o[c] = sum;
+                for (int c = 0; c < 6; ++c) 
+                {
+                   int u, v;
+                   switch (c) {
+                       case 0: u = 0; v = 0; break;
+                       case 1: u = 1; v = 1; break;
+                       case 2: u = 2; v = 2; break;
+                       case 3: u = 0; v = 1; break;
+                       case 4: u = 0; v = 2; break;
+                       case 5: u = 1; v = 2; break;
+                   }
+                   double sum = 0.0;
+                   for (int k=0; k<3; ++k) 
+                      sum += e[3*k + v] * Ainv[3*k + u];
+                      //sum += e[3*u + k] * Ainv[3*v + k];
+                    
+                   o[c] = sum;
                 }
 
                 out6[0*nfft3d + i] = o[0];
